@@ -146,3 +146,10 @@ set -a; . ./.env; set +a
 scripts/smoke-test.sh          # BASE_URL defaults to http://127.0.0.1:8000
 ```
 
+## Cloud labs
+
+[`infra/week10`](infra/week10/README.md) has independent Terraform roots for AWS and Google
+Cloud. Run `scripts/check-terraform.sh` for credential-free checks. Follow the
+[cloud runbook](infra/week10/README.md) for an approved, billable single-node
+k3s lab, the SSH tunnel, staging deployment and teardown. CI uses mock providers
+and keeps its existing temporary kind deployment.
