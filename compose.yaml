@@ -65,7 +65,7 @@ services:
     # No ports: only services on this Compose network can reach Postgres.
 
   redis:
-    image: redis:8.10.2-trixie@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901
+    image: redis:8.12.2-trixie@sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030
     volumes:
       # The default RDB snapshot is written to /data, including on shutdown,
       # so the headbutt counter survives `docker compose down` and `up`.
