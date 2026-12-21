@@ -1,0 +1,24 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files: [rules.yml]
+
+scrape_configs:
+  - job_name: urdnot-api
+    metrics_path: /metrics
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          own_namespace: true
+        selectors:
+          - role: pod
+            label: app.kubernetes.io/name=urdnot-api
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_name, __meta_kubernetes_pod_container_port_name]
+        regex: Running;api;http
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_ready]
+        target_label: ready

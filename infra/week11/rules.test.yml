@@ -1,0 +1,110 @@
+rule_files: [rules.yml]
+evaluation_interval: 15s
+tests:
+  - name: Two replicas, no 5xx series, probes excluded
+    interval: 15s
+    input_series:
+      - series: 'up{job="urdnot-api",pod="a",ready="true"}'
+        values: '1+0x24'
+      - series: 'http_requests_total{job="urdnot-api",pod="a",path="/api/session",status="200"}'
+        values: '0+15x24'
+      - series: 'http_requests_total{job="urdnot-api",pod="b",path="/api/session",status="200"}'
+        values: '0+30x24'
+      - series: 'http_requests_total{job="urdnot-api",pod="b",path="/readyz",status="503"}'
+        values: '0+60x24'
+    promql_expr_test:
+      - expr: round(urdnot:requests_per_second:rate5m, 0.001)
+        eval_time: 5m
+        exp_samples:
+          - labels: "{}"
+            value: 3
+      - expr: urdnot:error_ratio:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: urdnot:error_ratio:rate5m
+            value: 0
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: UrdnotNoReadyTargets
+        exp_alerts: []
+  - name: Discovery yields no Pods
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: UrdnotNoReadyTargets
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: UrdnotNoReadyTargets
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: No Ready API Pod is being scraped successfully.}
+  - name: Unready and unreachable replicas, then recovery
+    interval: 15s
+    input_series:
+      - series: 'up{job="urdnot-api",pod="a",ready="false"}'
+        values: '1+0x12'
+      - series: 'up{job="urdnot-api",pod="b",ready="true"}'
+        values: '0+0x6 1+0x5'
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: UrdnotNoReadyTargets
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: No Ready API Pod is being scraped successfully.}
+      - eval_time: 3m
+        alertname: UrdnotNoReadyTargets
+        exp_alerts: []
+  - name: One slow failing replica among two, with heavy health traffic
+    interval: 15s
+    input_series:
+      - series: 'http_requests_total{job="urdnot-api",pod="a",path="/api/hollows",status="503"}'
+        values: '0+15x24'
+      - series: 'http_requests_total{job="urdnot-api",pod="b",path="/api/hollows",status="200"}'
+        values: '0+135x24'
+      - series: 'http_requests_total{job="urdnot-api",pod="b",path="/healthz",status="200"}'
+        values: '0+500x24'
+      - series: 'http_request_duration_seconds_bucket{job="urdnot-api",pod="a",path="/api/hollows",le="0.5"}'
+        values: '0+0x24'
+      - series: 'http_request_duration_seconds_bucket{job="urdnot-api",pod="a",path="/api/hollows",le="1.0"}'
+        values: '0+15x24'
+      - series: 'http_request_duration_seconds_bucket{job="urdnot-api",pod="a",path="/api/hollows",le="+Inf"}'
+        values: '0+15x24'
+      - series: 'http_request_duration_seconds_bucket{job="urdnot-api",pod="b",path="/api/hollows",le="0.5"}'
+        values: '0+135x24'
+      - series: 'http_request_duration_seconds_bucket{job="urdnot-api",pod="b",path="/api/hollows",le="1.0"}'
+        values: '0+135x24'
+      - series: 'http_request_duration_seconds_bucket{job="urdnot-api",pod="b",path="/api/hollows",le="+Inf"}'
+        values: '0+135x24'
+    promql_expr_test:
+      - expr: round(urdnot:duration_seconds:p95_5m, 0.001)
+        eval_time: 5m
+        exp_samples:
+          - labels: "{}"
+            value: 0.75
+      - expr: urdnot:error_ratio:rate5m
+        eval_time: 5m
+        exp_samples:
+          - labels: urdnot:error_ratio:rate5m
+            value: 0.1
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: UrdnotHighErrorRate
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: UrdnotHighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: More than 5% of API requests returned 5xx.}
+      - eval_time: 5m
+        alertname: UrdnotSlowRequests
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: API p95 latency exceeds 500 ms.}
+  - name: Sparse errors stay below the traffic floor
+    interval: 15s
+    input_series:
+      - series: 'http_requests_total{job="urdnot-api",path="/api/hollows",status="503"}'
+        values: '0+1x24'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: UrdnotHighErrorRate
+        exp_alerts: []
