@@ -79,7 +79,7 @@ The charge handler runs real Python computation in a worker thread and measures 
 
 On SIGTERM, the entry point tells Uvicorn to stop accepting connections, waits for in-flight requests and application cleanup, and exits with status 0. Allow enough termination grace time for the active workload.
 
-The repository contains the application and its documentation. The completed Ubuntu, Bash, Nginx, SSH, DNS, and firewall lab configuration is documented in [infra/week1](infra/week1/README.md). The `app/` directory holds the service; `infra/` holds server and deployment configuration, one folder per curriculum week. [`compose.yaml`](compose.yaml) runs the service with Postgres and Redis (Week 3). [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tests every push and pull request and publishes the image on `main` (Week 4). [`infra/week5`](infra/week5/README.md) deploys the service, Postgres, and Redis to Kubernetes (Week 5). [`infra/week6`](infra/week6/README.md) is an overlay on top of it: an Ingress for `urdnot.localhost` and a clan secret mounted as a file that can be rotated without a restart (Week 6). [`infra/week7`](infra/week7/README.md) packages all of it as a Helm chart with a values file per environment (Week 7). [`infra/week8`](infra/week8/README.md) and [`scripts/deploy.sh`](scripts/deploy.sh) deploy a published image with `helm upgrade`, by hand or from the pipeline (Week 8). [`infra/week9`](infra/week9/README.md) and [`scripts/load-test.sh`](scripts/load-test.sh) put load on the service with k6 and watch the chart's HorizontalPodAutoscaler add and remove Pods (Week 9). Monitoring infrastructure remains a later curriculum exercise.
+The repository contains the application and its documentation. The completed Ubuntu, Bash, Nginx, SSH, DNS, and firewall lab configuration is documented in [infra/week1](infra/week1/README.md). The `app/` directory holds the service; `infra/` holds server and deployment configuration, one folder per curriculum week. [`compose.yaml`](compose.yaml) runs the service with Postgres and Redis (Week 3). [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tests every push and pull request and publishes the image on `main` (Week 4). [`infra/week5`](infra/week5/README.md) deploys the service, Postgres, and Redis to Kubernetes (Week 5). [`infra/week6`](infra/week6/README.md) is an overlay on top of it: an Ingress for `urdnot.localhost` and a clan secret mounted as a file that can be rotated without a restart (Week 6). [`infra/week7`](infra/week7/README.md) packages all of it as a Helm chart with a values file per environment (Week 7). [`infra/week8`](infra/week8/README.md) and [`scripts/deploy.sh`](scripts/deploy.sh) deploy a published image with `helm upgrade`, by hand or from the pipeline (Week 8). [`infra/week9`](infra/week9/README.md) and [`scripts/load-test.sh`](scripts/load-test.sh) put load on the service with k6 and watch the chart's HorizontalPodAutoscaler add and remove Pods (Week 9). [`infra/week10`](infra/week10/README.md) and [`scripts/check-terraform.sh`](scripts/check-terraform.sh) provision isolated single-node k3s labs on AWS and Google Cloud with Terraform (Week 10). Monitoring infrastructure remains a later curriculum exercise.
 
 ## Run in a container
 
@@ -146,3 +146,10 @@ set -a; . ./.env; set +a
 scripts/smoke-test.sh          # BASE_URL defaults to http://127.0.0.1:8000
 ```
 
+## Cloud labs
+
+[`infra/week10`](infra/week10/README.md) has independent Terraform roots for AWS and Google
+Cloud. Run `scripts/check-terraform.sh` for credential-free checks. Follow the
+[cloud runbook](infra/week10/README.md) for an approved, billable single-node
+k3s lab, the SSH tunnel, staging deployment and teardown. CI uses mock providers
+and keeps its existing temporary kind deployment.

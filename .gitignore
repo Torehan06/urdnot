@@ -231,3 +231,12 @@ infra/week5/secrets.env
 
 # Week 7 Helm secrets and local image override (see infra/week7/values-local.yaml.example)
 infra/week7/values-local.yaml
+
+# Week 10: Terraform caches, input values, plans, state and operator credentials
+**/.terraform/
+*.tfstate*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash*.log
+infra/week10/local/
