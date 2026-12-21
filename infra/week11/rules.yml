@@ -1,0 +1,36 @@
+groups:
+  - name: urdnot
+    rules:
+      # Apply rate before aggregating so a restart resets only one counter.
+      - record: urdnot:requests_per_second:rate5m
+        expr: sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*"}[5m]))
+      - record: urdnot:error_ratio:rate5m
+        expr: |
+          (sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*",status=~"5.."}[5m])) or vector(0))
+          / clamp_min(urdnot:requests_per_second:rate5m, 1e-9)
+      - record: urdnot:duration_seconds:p95_5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{job="urdnot-api",path=~"/api/.*"}[5m]))
+          )
+      - alert: UrdnotNoReadyTargets
+        expr: (sum(up{job="urdnot-api",ready="true"}) or vector(0)) == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: No Ready API Pod is being scraped successfully.
+      - alert: UrdnotHighErrorRate
+        expr: urdnot:error_ratio:rate5m > 0.05 and urdnot:requests_per_second:rate5m >= 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 5% of API requests returned 5xx.
+      - alert: UrdnotSlowRequests
+        expr: urdnot:duration_seconds:p95_5m > 0.5 and urdnot:requests_per_second:rate5m >= 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: API p95 latency exceeds 500 ms.

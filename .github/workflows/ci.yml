@@ -1,4 +1,4 @@
-# Weeks 4-8: CI/CD for urdnot-api.
+# Weeks 4-11: CI/CD for urdnot-api.
 #
 #   test     unit tests on the runner's Python 3.12 (fast feedback, no Docker)
 #   smoke    build the image and run the full Compose stack, then hit it with
@@ -6,9 +6,12 @@
 #   k8s      lint the Helm chart (infra/week7), then rehearse a deployment on
 #            a throwaway kind cluster: install the previous release, upgrade
 #            to this commit's image with scripts/deploy.sh while a prober
-#            counts lost requests (must be 0), run the smoke test, check
-#            with k6 that every replica knows every session (Week 9), and
-#            check that a broken image is rolled back automatically
+#            counts lost requests (must be 0), run the smoke test, validate
+#            monitoring rules and install Prometheus + Grafana (infra/week11),
+#            check with k6 that every replica knows every session (Week 9),
+#            verify per-Pod metrics and the Grafana dashboard with
+#            scripts/monitoring-smoke.sh, and check that a broken image is
+#            rolled back automatically
 #   publish  only on main, after all three pass: build linux/amd64 +
 #            linux/arm64 and push to ghcr.io/<owner>/urdnot-api
 #   deploy   only on main, after publish: helm upgrade the image that was
@@ -106,7 +109,7 @@ jobs:
   k8s:
     needs: test
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       KIND_CLUSTER: urdnot
       # Read by scripts/deploy.sh and scripts/rollout-probe.sh.
@@ -203,6 +206,20 @@ jobs:
           set -a; . infra/week5/secrets.env; set +a
           BASE_URL=http://127.0.0.1:8000 scripts/smoke-test.sh
 
+      # Week 11. Run the rule fixtures before exercising real Pod discovery.
+      - name: Validate and install monitoring
+        run: |
+          archive=prometheus-3.13.7.linux-amd64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/prometheus/prometheus/releases/download/v3.13.7/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "69b8fa6c5edd912da5f5ad1d8a89520c325cd859a0838b30bf98621e593dac89  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" --strip-components=1 prometheus-3.13.7.linux-amd64/promtool
+          PATH="$RUNNER_TEMP:$PATH" scripts/check-monitoring.sh
+          openssl rand -hex 24 | tr -d '\n' |
+            kubectl -n urdnot create secret generic urdnot-grafana --from-file=password=/dev/stdin
+          kubectl -n urdnot apply -k infra/week11
+          kubectl -n urdnot rollout status deployment/urdnot-prometheus --timeout=4m
+          kubectl -n urdnot rollout status deployment/urdnot-grafana --timeout=4m
+
       # Week 9. The staging values turn the autoscaler on. kind has no
       # metrics-server, so the HPA can't measure CPU here and never scales
       # up; it still has to exist and hold its minimum of two Pods. Then a
@@ -215,6 +232,9 @@ jobs:
           [[ "$(kubectl -n urdnot get deployment urdnot-api -o jsonpath='{.status.readyReplicas}')" -ge 2 ]]
           VUS=4 RAMP_UP=5s HOLD=20s RAMP_DOWN=5s CHARGE_MS=20 \
             EXPECT_SCALE_UP=0 WAIT_SCALE_DOWN=0 scripts/load-test.sh
+
+      - name: Verify per-Pod metrics and the Grafana dashboard
+        run: scripts/monitoring-smoke.sh urdnot
 
       # The other half of a safe deployment: a release that can't start must
       # not take the running one down. This tag doesn't exist, so the new Pod
