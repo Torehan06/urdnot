@@ -74,6 +74,14 @@ if [ -n "${BACKUP_BUCKET:-}" ]; then
   done
   sed "s/BACKUP_BUCKET/$BACKUP_BUCKET/" infra/week12/backup/store.yaml | kubectl -n "$ns" apply -f -
   kubectl -n "$ns" wait --for=condition=Ready cluster/urdnot-db --timeout=300s
+  # The scheduled backup may still have come too early, and nothing repeats it before the
+  # next day. Without a base backup the archived WAL can't be restored, so insist on one.
+  base_backup() {
+    kubectl -n "$ns" delete backup urdnot-db-first --ignore-not-found >/dev/null
+    kubectl -n "$ns" apply -f infra/week12/backup/first.yaml
+    kubectl -n "$ns" wait --for=jsonpath='{.status.phase}'=completed backup/urdnot-db-first --timeout=60s
+  }
+  retry base_backup
 fi
 
 helm upgrade --install urdnot infra/week7/urdnot -n "$ns" -f infra/week7/values-staging.yaml \

@@ -47,7 +47,7 @@ The light naming theme comes from the krogan clans in Mass Effect. The Hollows h
 | `GET /readyz` | 200 when ready. Checks only configured backends; failures return 503 with `failing_dependencies`, e.g. `["postgres", "redis"]`. |
 | `GET /metrics` | Prometheus exposition, including `http_requests_total{path,status}` and `http_request_duration_seconds{path}` histogram. |
 | `GET /api/hollows` | List records. |
-| `POST /api/hollows` | Create `{ "name": "...", "text": "..." }`; returns 201, or 403 for a missing/incorrect `X-Clan-Secret`. |
+| `POST /api/hollows` | Create `{ "name": "...", "text": "..." }`; returns 201, or 403 for a missing/incorrect `X-Clan-Secret`. With an `Idempotency-Key` header (1–255 characters, such as a UUID) the request is safe to repeat: the same key returns the first record with `Idempotent-Replayed: true` instead of storing another one, and 422 if the name or text differs. |
 | `GET /api/headbutts` | Increment and return `{ "count": 1 }`; Redis uses `INCR urdnot-api:headbutts`. |
 | `POST /api/session` | Log in with `{ "name": "..." }` (1–64 characters); returns 201 and sets the `urdnot_session` cookie. No password: the point is where session state lives. |
 | `GET /api/session` | The session for the cookie: `name`, `visits` (counts these requests), `served_by` (hostname of the replica that answered), `store` (`redis` or `in-process`). 401 without a valid session. |
@@ -184,24 +184,58 @@ flowchart TB
   after answering, so a crash can lose the last moments of sessions and counts.
 - **Backups** go to a bucket outside the cluster.
 
-Measured on 2026-12-22 with 50 simulated users outside the cluster:
+Measured on 2026-12-22 with 200 simulated users outside the cluster. Every failure was
+repeated 15 times. The times count first tries only, so retries can't hide an outage:
 
-| Failure | Goal | Result | Met? |
+| Failure | Goal | Median (range) | Goal met |
 |---|---|---|---|
-| API Pod | No failed requests | 0 of 1428 failed | Yes |
-| Redis primary | Sessions back within 15 s | 7.0 s, nobody logged out | Yes |
-| Postgres primary | Writes back within 45 s | 28.2 s, 0 of 74 confirmed writes lost | Yes |
-| Whole server | Pages back within 30 s | 2.5 s | Yes |
-| Whole server | Writes back within 60 s | **91.8 s**, 0 of 140 confirmed writes lost | **No** |
-| Restore from backup | Under 10 minutes | 62 s, all 1122 rows identical | Yes |
+| API Pod | No failed requests | 0 failed (0–6 of about 4200) | 13 of 15 |
+| Redis primary | Sessions back within 15 s | 9.7 s (5.9–17.4) | 10 of 15 |
+| Postgres primary | Writes back within 45 s | 33.6 s (27.8–38.6) | 15 of 15 |
+| Whole server | Pages back within 30 s | 2.6 s (1.3–30.4) | 14 of 15 |
+| Whole server | Writes back within 60 s | **79.9 s** (68.7 to over 118) | **0 of 15** |
+| Restore from backup | Under 10 minutes | 34 s (34–35), all 1186 rows identical | 3 of 3 |
 
-The server in this test led both the cluster and the database, which is the worst case.
+The server that was cut off always led both the cluster and the database, which is the worst
+case. **None of the 30,879 confirmed writes was lost, and none was stored twice.**
+
+### What retries change
+
+Each failure was run five times with users who never retry, five times with users who try
+again up to five times with growing waits, and five times with random jitter added to those
+waits. Share of requests that failed on the first try → in the end, as medians, with the range
+of the end result:
+
+| Failure | Requests | No retries | Growing waits | Growing waits and jitter |
+|---|---|---|---|---|
+| Redis primary | Sessions | 10.7% (7.8–22.3) | 8.2 → 5.4% (0–6.9) | 6.4 → 0.0% (0–6.9) |
+| Postgres primary | Writes | 37.7% (30.9–41.6) | 35.9 → 17.1% (13.7–28.8) | 36.4 → 20.1% (14.4–27.3) |
+| Whole server | Pages | 1.3% (1.1–2.3) | 1.3 → 0% | 1.6 → 0% |
+| Whole server | Writes | 44.9% (37.7–52.4) | 27.1 → 18.6% (5.6–73.3) | 35.5 → 21.5% (9.9–39.1) |
+
+- **Retries hide short outages, not long ones.** They cover about 10 seconds. Nobody saw a
+  failed page when a server died, but many writes still failed.
+- **Jitter spreads the load; it did not clearly save more requests.** After a Redis failure
+  the busiest 0.1 seconds had 41 retries without jitter (38–55) and 27 with it (23–32). In
+  the other failures, users fail at different moments anyway, and jitter made no difference.
+- **Retrying a write needs an idempotency key.** 498 retried writes had already been stored
+  and only the answer was lost. Without the key, each would now be there twice.
+
+### What the repeats exposed
+
+- **One of 15 power cuts needed a person.** The remaining database copy no longer matched the
+  new primary, so the operator shut it off, and writes waited until the dead server was back.
+- **Sessions stayed away for 70 to 128 seconds** in the five runs where the server also held
+  the Redis primary. Sentinel froze while looking up a name through DNS, which had lost a
+  server too. This is not fixed yet.
+- **The first backup had failed unnoticed**, so there was nothing to restore from.
+  `scripts/ha-deploy.sh` now repeats it until one completes; the restores above came after that.
 
 Limits:
 
-- Each number is one run lasting minutes, with simulated users. The target of 99.9% over 30 days has not been tested.
-- Earlier runs exposed faults that were then fixed, and one power cut did not recover by
-  itself. The API Pod test ran before those fixes, the others after them.
+- Simulated users in one place, for one to three minutes at a time. The target of 99.9% over
+  30 days has not been tested.
+- The failures followed each other within minutes, which is harder on the cluster than real life.
 - Everything is in one region, including the backups.
 - Prometheus and Grafana run once, so losing their server also loses monitoring.
 

@@ -4,7 +4,8 @@
 # One round breaks each thing three times: users who never retry, who retry with growing
 # waits, and who add jitter. The order changes every round, so that no mode always gets
 # the freshest cluster. Between runs it waits until all spares are back.
-# Settings: those of ha-failure.sh, and START (command that starts server $1 again).
+# Settings: those of ha-failure.sh, START (command that starts server $1 again) and
+# FIRST_ROUND (to go on after an interruption, such as this computer going to sleep).
 # DELETES all records before each run, or listing them to look for losses gets slow.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,6 +28,14 @@ settle() {
   local good=0
   for _ in $(seq 1 120); do
     if complete; then good=$((good + 1)); else good=0; fi
+    # The operator shuts off a database copy that no longer fits the new primary, and
+    # leaves replacing it to a person. Here the script is that person.
+    # shellcheck disable=SC2016 # $name belongs to the template
+    lost="$(kube get cluster urdnot-db -o go-template='{{range $name, $_ := .status.divergedInstances}}{{$name}} {{end}}' 2>/dev/null || true)"
+    for copy in $lost; do
+      echo "$(date -u +%H:%M:%S) database copy $copy diverged, rebuilding it"
+      kube delete pvc "$copy" --wait=false >/dev/null; kube delete pod "$copy" >/dev/null
+    done
     [ "$good" -lt 3 ] || break
     sleep 3
   done
@@ -40,7 +49,7 @@ settle() {
 }
 
 list="$state/series-$(date -u +%Y%m%dT%H%M%SZ).txt"
-for round in $(seq 1 "$rounds"); do
+for round in $(seq "${FIRST_ROUND:-1}" "$rounds"); do
   for what in "$@"; do
     for i in 0 1 2; do
       mode="${modes[$(((round + i) % 3))]}"

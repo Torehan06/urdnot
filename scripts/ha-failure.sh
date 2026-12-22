@@ -29,7 +29,7 @@ redis_primary() {
 }
 db_primary() { kube get cluster urdnot-db -o jsonpath='{.status.currentPrimary}'; }
 node_of() { kube get pod "$1" -o jsonpath='{.spec.nodeName}'; }
-leader() { kube -n kube-system get lease kube-controller-manager -o jsonpath='{.spec.holderIdentity}' | cut -d_ -f1; }
+leader() { kube -n kube-system get lease kube-controller-manager -o jsonpath='{.spec.holderIdentity}' | cut -d_ -f1 | cut -d. -f1; }
 move_database() { # to the instance on server $1, as "kubectl cnpg promote" does it
   local target
   target="$(kube get pods -l cnpg.io/cluster=urdnot-db -o jsonpath="{.items[?(@.spec.nodeName=='$1')].metadata.name}")"
@@ -45,7 +45,7 @@ move_database() { # to the instance on server $1, as "kubectl cnpg promote" does
 [ "$(kube get nodes --no-headers | grep -cw Ready)" = 3 ] || { echo "all three servers must be Ready first" >&2; exit 1; }
 [ "$(kube get cluster urdnot-db -o jsonpath='{.status.readyInstances}')" = 3 ] || { echo "the database needs 3 ready instances first" >&2; exit 1; }
 [ "$(kube get statefulset redis-ha -o jsonpath='{.status.readyReplicas}')" = 3 ] || { echo "Redis needs 3 ready copies first" >&2; exit 1; }
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "Host: $host" "$site/readyz")" = 200 ] || { echo "$site is not ready" >&2; exit 1; }
+curl -fsS -m 5 --retry 3 --retry-all-errors -o /dev/null -H "Host: $host" "$site/readyz" || { echo "$site is not ready" >&2; exit 1; }
 [ "$what" != server ] || move_database "$(leader)"
 db="$(db_primary)" redis="$(redis_primary)"
 note "before: database primary $db on $(node_of "$db"), Redis primary $redis on $(node_of "$redis"), control plane led by $(leader)"

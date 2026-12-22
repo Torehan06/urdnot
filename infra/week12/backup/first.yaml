@@ -1,0 +1,11 @@
+# The first base backup. scripts/ha-deploy.sh repeats it until it completes.
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: urdnot-db-first
+spec:
+  cluster:
+    name: urdnot-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
