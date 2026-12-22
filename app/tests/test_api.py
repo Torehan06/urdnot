@@ -1,7 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import logging
 import socket
 import time
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 import psycopg
@@ -65,6 +66,107 @@ def test_hollows_requires_secret(client, headers):
                            headers=headers)
     assert response.status_code == 403
     assert client.get("/api/hollows").json() == []
+
+
+def post_hollow(client, key=None, text="B", secret="shiagur"):
+    headers = {"X-Clan-Secret": secret}
+    if key is not None:
+        headers["Idempotency-Key"] = key
+    return client.post("/api/hollows", json={"name": "A", "text": text},
+                       headers=headers)
+
+
+def test_hollows_same_key_creates_one_record(client):
+    first = post_hollow(client, "key-1")
+    second = post_hollow(client, "key-1")
+    assert first.status_code == second.status_code == 201
+    assert first.json() == second.json()
+    assert "Idempotent-Replayed" not in first.headers
+    assert second.headers["Idempotent-Replayed"] == "true"
+    assert client.get("/api/hollows").json() == [first.json()]
+
+
+@pytest.mark.parametrize("keys", [("key-1", "key-2"), (None, None)])
+def test_hollows_without_a_shared_key_creates_two_records(client, keys):
+    first, second = (post_hollow(client, key) for key in keys)
+    assert first.json()["id"] != second.json()["id"]
+    assert "Idempotent-Replayed" not in second.headers
+    assert client.get("/api/hollows").json() == [first.json(), second.json()]
+
+
+def test_hollows_key_reused_for_other_text(client):
+    first = post_hollow(client, "key-1")
+    response = post_hollow(client, "key-1", text="C")
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "Idempotency-Key was already used for a different record"}
+    assert client.get("/api/hollows").json() == [first.json()]
+
+
+def test_hollows_used_key_still_requires_secret(client):
+    post_hollow(client, "key-1")
+    assert post_hollow(client, "key-1", secret="wrong").status_code == 403
+
+
+@pytest.mark.parametrize("key", ["", "k" * 256])
+def test_hollows_key_length(client, key):
+    assert post_hollow(client, key).status_code == 422
+    assert client.get("/api/hollows").json() == []
+
+
+class FakePostgres:
+    """Enough of a psycopg connection for create_hollow. Like the real one, it
+    returns UUID and datetime objects, here in a zone that is not UTC."""
+
+    def __init__(self):
+        self.rows, self.row, self.down = {}, None, False
+
+    def connect(self, *args, **kwargs):
+        if self.down:
+            raise psycopg.OperationalError("unavailable")
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, query, params=None):
+        if query.startswith("INSERT"):
+            zone = timezone(timedelta(hours=3))
+            self.row = self.rows.setdefault(params["id"], {
+                **params, "id": UUID(params["id"]),
+                "created_at": datetime.fromisoformat(
+                    params["created_at"]).astimezone(zone),
+            })
+        return self
+
+    def fetchone(self):
+        return dict(self.row)
+
+
+def test_hollows_same_key_with_postgres(monkeypatch):
+    fake = FakePostgres()
+    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/urdnot")
+    monkeypatch.setattr(psycopg, "connect", fake.connect)
+    with TestClient(create_app()) as session:
+        first = post_hollow(session, "key-1")
+        second = post_hollow(session, "key-1")
+        assert first.status_code == second.status_code == 201
+        assert first.json() == second.json()
+        assert "Idempotent-Replayed" not in first.headers
+        assert second.headers["Idempotent-Replayed"] == "true"
+        record = first.json()
+        assert str(UUID(record["id"])) == record["id"]
+        assert datetime.fromisoformat(record["created_at"]).utcoffset() == timedelta(0)
+        assert record["created_at"].endswith("+00:00")
+        assert post_hollow(session, "key-1", text="C").status_code == 422
+        assert len(fake.rows) == 1
+        fake.down = True
+        response = post_hollow(session, "key-1")
+        assert response.status_code == 503
+        assert response.json() == {"detail": {"dependency": "postgres"}}
 
 
 def test_headbutts_increment(client):

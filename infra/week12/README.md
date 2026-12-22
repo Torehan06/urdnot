@@ -46,8 +46,29 @@ scripts/ha-gcp.sh start <a|b|c>   # the server the script named
 Each run saves every request, a timeline and a summary in `local/runs/`. Wait until all
 three servers and database instances are ready before the next one; the script checks.
 
-Restore drill: `kubectl -n urdnot-ha apply -f infra/week12/backup/restore.yaml`, time it
-until `kubectl -n urdnot-ha get cluster urdnot-db-restore` is healthy, and compare the rows.
+`RETRY` sets what the simulated users do when a request gets no answer, or a 429, 502, 503
+or 504: `none`, `backoff` (try again after 0.25, 0.5, 1, 2 and 4 seconds) or `jitter`
+(the default: the same waits, each multiplied by a random 0.5 to 1.5). `USERS` sets how many
+there are. All tries of one write carry the same `Idempotency-Key`, so it is stored once.
+
+Compare the three under every failure, five times each. This takes about 2.5 hours and
+deletes all records before each run:
+
+```sh
+export USERS=200 KILL="scripts/ha-gcp.sh kill" START="scripts/ha-gcp.sh start"
+scripts/ha-series.sh 5
+```
+
+It ends with a table of medians and ranges. `scripts/ha-probe.py compare <run folders>`
+prints it again.
+
+If a computer that goes to sleep interrupts it, continue with `FIRST_ROUND`. If the operator
+shuts off a database copy that no longer fits the new primary (`ReplicasHealthy` is false),
+the series rebuilds it. By hand: delete the copy's PVC and then its Pod.
+
+Restore drill: check with `kubectl -n urdnot-ha get backup` that a base backup completed.
+Then `kubectl -n urdnot-ha apply -f infra/week12/backup/restore.yaml`, time it until
+`kubectl -n urdnot-ha get cluster urdnot-db-restore` is healthy, and compare the rows.
 
 ## Tear down
 

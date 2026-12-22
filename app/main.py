@@ -12,7 +12,7 @@ import socket
 import sys
 import threading
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 from fastapi import Cookie, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -113,6 +113,9 @@ class SessionInput(BaseModel):
 
 
 SESSION_COOKIE = "urdnot_session"
+# Turns an Idempotency-Key into a record id. Changing it would make old keys
+# create new records.
+IDEMPOTENCY_NAMESPACE = UUID("7b0c2f4e-9a51-4d38-8c6e-2f1d5a9b4e73")
 
 
 def clan_secret():
@@ -307,7 +310,12 @@ def create_app():
             return list(records.values())
 
     @application.post("/api/hollows", status_code=201)
-    def create_hollow(item: HollowInput, x_clan_secret: str | None = Header(None)):
+    def create_hollow(
+        item: HollowInput,
+        response: Response,
+        x_clan_secret: str | None = Header(None),
+        idempotency_key: str | None = Header(None, min_length=1, max_length=255),
+    ):
         expected = clan_secret()
         if expected is None:
             raise HTTPException(503, detail={"dependency": "clan-secret"})
@@ -315,24 +323,54 @@ def create_app():
             x_clan_secret.encode(), expected.encode()
         ):
             raise HTTPException(403, detail="Invalid clan secret")
+        # The same key always gives the same id, so the primary key stops a
+        # retry from adding a second record.
+        record_id = (uuid4() if idempotency_key is None
+                     else uuid5(IDEMPOTENCY_NAMESPACE, idempotency_key))
         record = {
-            "id": str(uuid4()), "name": item.name, "text": item.text,
+            "id": str(record_id), "name": item.name, "text": item.text,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        stored = record
         if database_url:
+            insert = (
+                "INSERT INTO hollows (id, name, text, created_at) "
+                "VALUES (%(id)s, %(name)s, %(text)s, %(created_at)s)"
+            )
             try:
                 ensure_schema()
                 with connect() as conn:
-                    conn.execute(
-                        "INSERT INTO hollows (id, name, text, created_at) "
-                        "VALUES (%(id)s, %(name)s, %(text)s, %(created_at)s)", record,
-                    )
+                    if idempotency_key is None:
+                        conn.execute(insert, record)
+                    else:
+                        # DO UPDATE, not DO NOTHING: the no-op update makes a
+                        # repeat a write too, so its commit also waits for the
+                        # second copy (synchronous replication) before we
+                        # confirm it. It also returns the existing row.
+                        stored = conn.execute(
+                            insert + " ON CONFLICT (id) DO UPDATE SET id = EXCLUDED.id "
+                            "RETURNING id, name, text, created_at", record,
+                        ).fetchone()
             except (psycopg.Error, ValueError):
                 raise HTTPException(503, detail={"dependency": "postgres"}) from None
         else:
             with lock:
-                records[record["id"]] = record
-        return record
+                stored = records.setdefault(record["id"], record)
+        if idempotency_key is None:
+            return record
+        if (stored["name"], stored["text"]) != (item.name, item.text):
+            raise HTTPException(
+                422, detail="Idempotency-Key was already used for a different record"
+            )
+        # Postgres returns UUID and datetime objects, in the server's time zone.
+        if isinstance(stored["created_at"], datetime):
+            stored = {
+                **stored, "id": str(stored["id"]),
+                "created_at": stored["created_at"].astimezone(timezone.utc).isoformat(),
+            }
+        if stored["created_at"] != record["created_at"]:
+            response.headers["Idempotent-Replayed"] = "true"
+        return stored
 
     @application.get("/api/headbutts")
     def count_headbutts():
