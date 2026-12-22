@@ -142,7 +142,7 @@ spec:
                   app.kubernetes.io/name: redis-ha
       containers:
         - name: redis
-          image: &image redis:8.10.2-trixie@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901
+          image: &image redis:8.12.2-trixie@sha256:f0f308ce3b9a22a57e11df9e8d7fdfc48daf4351c3ca3d2c017a2fb0e9df071a
           command: [sh, /scripts/start-redis.sh]
           ports:
             - {name: redis, containerPort: 6379}
