@@ -1,10 +1,10 @@
 name: terraform
 on:
   pull_request:
-    paths: ["infra/week10/**", "scripts/check-terraform.sh", ".github/workflows/terraform.yml"]
+    paths: ["infra/week10/**", "infra/week12/**", "scripts/check-terraform.sh", ".github/workflows/terraform.yml"]
   push:
     branches: [main]
-    paths: ["infra/week10/**", "scripts/check-terraform.sh", ".github/workflows/terraform.yml"]
+    paths: ["infra/week10/**", "infra/week12/**", "scripts/check-terraform.sh", ".github/workflows/terraform.yml"]
   workflow_dispatch:
 
 permissions:

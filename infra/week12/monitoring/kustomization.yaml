@@ -1,0 +1,14 @@
+# The Week 11 stack plus the reliability target: rules, alerts and one dashboard.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../week11
+configMapGenerator:
+  - name: urdnot-prometheus
+    behavior: merge
+    files:
+      - slo.yml
+  - name: urdnot-grafana
+    behavior: merge
+    files:
+      - slo.json

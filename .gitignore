@@ -240,3 +240,6 @@ infra/week7/values-local.yaml
 *.tfplan
 crash*.log
 infra/week10/local/
+
+# Week 12: kubeconfig, passwords, tokens and measurements of the HA lab
+infra/week12/local/

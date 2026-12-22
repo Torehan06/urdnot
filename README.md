@@ -9,6 +9,8 @@ It is the application layer for a 12-week DevOps curriculum that takes a service
 | `PORT` | `8000` | HTTP listen port. |
 | `DATABASE_URL` | Unset | Postgres connection URL; unset or empty uses an in-memory dict. |
 | `REDIS_URL` | Unset | Redis connection URL for the counter and for sessions; unset or empty keeps both in the process's memory. |
+| `REDIS_SENTINELS` | Unset | Comma-separated `host:port` list of Redis Sentinels. When set (with `REDIS_URL`), the app asks them for the current primary on each new connection and follows a failover. |
+| `REDIS_SENTINEL_MASTER` | `urdnot` | Name the Sentinels use for the primary. |
 | `SESSION_TTL_SECONDS` | `3600` | A session expires this many seconds after its last request. Read at startup; must be at least 1. |
 | `APP_VERSION` | `0.1.0` | Version displayed on the home page. |
 | `APP_REVISION` | `unknown` | Git commit the image was built from, displayed on the home page. The Dockerfile sets it from the `REVISION` build argument. |
@@ -153,6 +155,13 @@ Cloud. Run `scripts/check-terraform.sh` for credential-free checks. Follow the
 [cloud runbook](infra/week10/README.md) for an approved, billable single-node
 k3s lab, the SSH tunnel, staging deployment and teardown. CI uses mock providers
 and keeps its existing temporary kind deployment.
+
+## Surviving a lost server
+
+[`infra/week12`](infra/week12/README.md) runs the service on three servers in three zones, with
+replicated Postgres and Redis, backups outside the cluster and a 99.9% target.
+[`infra/week12`](infra/week12/README.md) has the runbook. `scripts/ha-failure.sh`
+breaks one part while simulated users keep working and counts what they lost.
 
 ## Monitoring
 

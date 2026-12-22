@@ -1,0 +1,29 @@
+# k3s ships one Traefik Pod. Here every server runs its own on port 80, so the
+# load balancer can use any of them and a dead server takes only its own along.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    deployment:
+      kind: DaemonSet
+    updateStrategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 1
+        maxSurge: 0
+    service:
+      spec:
+        type: ClusterIP
+    ports:
+      web:
+        hostPort: 80
+      websecure:
+        expose:
+          default: false
+    # A Pod on a dead server doesn't refuse connections, it just never answers.
+    # Give up after 1 second; the retry middleware then tries another Pod.
+    additionalArguments:
+      - --serversTransport.forwardingTimeouts.dialTimeout=1s

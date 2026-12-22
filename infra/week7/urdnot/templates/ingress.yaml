@@ -8,6 +8,10 @@ metadata:
     app.kubernetes.io/name: urdnot-api
     app.kubernetes.io/component: api
     {{- include "urdnot.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:

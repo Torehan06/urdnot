@@ -1,0 +1,9 @@
+# Only for requests that got no answer at all. Responses such as 503 are not retried.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: retry
+spec:
+  retry:
+    attempts: 3
+    initialInterval: 100ms

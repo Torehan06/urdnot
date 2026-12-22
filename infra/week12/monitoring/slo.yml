@@ -1,0 +1,47 @@
+# Target: 99.9% of API requests succeed over 30 days. The error budget is the other
+# 0.1%, about 43 minutes of full outage a month. "Burn rate" is how many times
+# faster than allowed the budget is being used: 1 uses it up in exactly 30 days.
+#
+# Each alert needs a long and a short window. The long one ignores blips; the
+# short one makes the alert stop soon after the problem does.
+groups:
+  - name: urdnot-slo
+    rules:
+      - record: urdnot:slo_errors:ratio_rate5m
+        expr: |
+          (sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*",status=~"5.."}[5m])) or vector(0))
+          / clamp_min(sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*"}[5m])), 1e-9)
+      - record: urdnot:slo_errors:ratio_rate30m
+        expr: |
+          (sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*",status=~"5.."}[30m])) or vector(0))
+          / clamp_min(sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*"}[30m])), 1e-9)
+      - record: urdnot:slo_errors:ratio_rate1h
+        expr: |
+          (sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*",status=~"5.."}[1h])) or vector(0))
+          / clamp_min(sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*"}[1h])), 1e-9)
+      - record: urdnot:slo_errors:ratio_rate6h
+        expr: |
+          (sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*",status=~"5.."}[6h])) or vector(0))
+          / clamp_min(sum(rate(http_requests_total{job="urdnot-api",path=~"/api/.*"}[6h])), 1e-9)
+      # 14.4 times too fast: 2% of the month's budget gone in one hour. Wake someone.
+      - alert: UrdnotBudgetBurnFast
+        expr: urdnot:slo_errors:ratio_rate1h > 14.4 * 0.001 and urdnot:slo_errors:ratio_rate5m > 14.4 * 0.001
+        labels:
+          severity: critical
+        annotations:
+          summary: Errors are using up the monthly budget more than 14 times too fast.
+      # 6 times too fast: 5% of the budget gone in six hours. Look today.
+      - alert: UrdnotBudgetBurnSlow
+        expr: urdnot:slo_errors:ratio_rate6h > 6 * 0.001 and urdnot:slo_errors:ratio_rate30m > 6 * 0.001
+        labels:
+          severity: warning
+        annotations:
+          summary: Errors are using up the monthly budget more than 6 times too fast.
+      # Still serving, but one more failure would hurt.
+      - alert: UrdnotReducedRedundancy
+        expr: (sum(up{job="urdnot-api",ready="true"}) or vector(0)) < 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Fewer than three API Pods are Ready.

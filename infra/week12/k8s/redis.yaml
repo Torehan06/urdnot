@@ -1,0 +1,192 @@
+# Three Redis servers, each with a Sentinel beside it. The Sentinels vote: when
+# two agree the primary is gone, they promote a replica. The app asks a Sentinel
+# where the primary is (REDIS_SENTINELS).
+#
+# Each Pod gets its own Service. Its address stays the same when the Pod is
+# replaced, so Redis and Sentinel never have to resolve the name of a dead Pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-ha-0
+spec:
+  publishNotReadyAddresses: true
+  selector:
+    statefulset.kubernetes.io/pod-name: redis-ha-0
+  ports:
+    - {name: redis, port: 6379}
+    - {name: sentinel, port: 26379}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-ha-1
+spec:
+  publishNotReadyAddresses: true
+  selector:
+    statefulset.kubernetes.io/pod-name: redis-ha-1
+  ports:
+    - {name: redis, port: 6379}
+    - {name: sentinel, port: 26379}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-ha-2
+spec:
+  publishNotReadyAddresses: true
+  selector:
+    statefulset.kubernetes.io/pod-name: redis-ha-2
+  ports:
+    - {name: redis, port: 6379}
+    - {name: sentinel, port: 26379}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-ha
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: redis-ha
+  ports:
+    - {name: redis, port: 6379}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-ha
+data:
+  start-redis.sh: |
+    set -eu
+    self="$(hostname)"
+    ip="$(getent hosts "$self" | awk '{print $1}')"
+    primary=""
+    # Ask every Sentinel first: after a failover the old primary must come back as a replica.
+    for host in redis-ha-0 redis-ha-1 redis-ha-2; do
+      primary="$(timeout 2 redis-cli -h "$host" -p 26379 sentinel get-master-addr-by-name urdnot 2>/dev/null | head -1)" || true
+      case "$primary" in redis-ha-*) break ;; *) primary="" ;; esac
+    done
+    # Nobody answers only on the very first start, or after all three servers were down.
+    primary="${primary:-redis-ha-0}"
+    echo "starting $self, primary is $primary"
+    set -- redis-server --dir /data --appendonly yes --protected-mode no \
+      --replica-announce-ip "$self" --min-replicas-to-write 1 --min-replicas-max-lag 10 \
+      --repl-timeout 10
+    [ "$primary" = "$self" ] || set -- "$@" --replicaof "$primary" 6379
+    exec "$@"
+  start-sentinel.sh: |
+    set -eu
+    self="$(hostname)"
+    conf=/data/sentinel.conf
+    # Kept on the volume: a Sentinel that forgot its identity would count as a new voter.
+    if [ ! -s "$conf" ]; then
+      cat > "$conf" <<CONF
+    port 26379
+    protected-mode no
+    sentinel resolve-hostnames yes
+    sentinel announce-hostnames yes
+    sentinel announce-ip $self
+    sentinel monitor urdnot redis-ha-0 6379 2
+    sentinel down-after-milliseconds urdnot 5000
+    sentinel failover-timeout urdnot 15000
+    sentinel parallel-syncs urdnot 1
+    CONF
+    fi
+    exec redis-sentinel "$conf"
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: redis-ha
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis-ha
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-ha
+spec:
+  serviceName: redis-ha
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis-ha
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis-ha
+        app.kubernetes.io/part-of: urdnot
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: redis-ha
+      containers:
+        - name: redis
+          image: &image redis:8.10.2-trixie@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901
+          command: [sh, /scripts/start-redis.sh]
+          ports:
+            - {name: redis, containerPort: 6379}
+          readinessProbe:
+            exec:
+              command: [sh, -c, "redis-cli ping | grep -q PONG"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket: {port: redis}
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts: &mounts
+            - {name: data, mountPath: /data}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+        - name: sentinel
+          image: *image
+          command: [sh, /scripts/start-sentinel.sh]
+          ports:
+            - {name: sentinel, containerPort: 26379}
+          readinessProbe:
+            exec:
+              command: [sh, -c, "redis-cli -p 26379 ping | grep -q PONG"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 64Mi}
+          securityContext: *locked
+          volumeMounts: *mounts
+      volumes:
+        - name: scripts
+          configMap:
+            name: redis-ha
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 512Mi

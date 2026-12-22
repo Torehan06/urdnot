@@ -1,0 +1,19 @@
+# Week 12: the chart on three servers. Postgres and Redis come from infra/week12/k8s.
+# Used after infra/week7/values-staging.yaml; later -f files win.
+api:
+  readinessPath: /healthz
+  redisSentinels: "redis-ha-0:26379,redis-ha-1:26379,redis-ha-2:26379"
+  autoscaling:
+    enabled: true
+    minReplicas: 3 # one per server
+    maxReplicas: 6
+postgres:
+  enabled: false
+  host: urdnot-db-rw # CloudNativePG keeps this Service on the current primary
+redis:
+  enabled: false
+ingress:
+  host: urdnot-ha.internal
+  annotations:
+    # <namespace>-<name>@kubernetescrd, from infra/week12/k8s/retry.yaml
+    traefik.ingress.kubernetes.io/router.middlewares: urdnot-ha-retry@kubernetescrd
