@@ -2,8 +2,8 @@
 # Week 12: cut the server that holds the Redis primary, a DNS Pod and the Kubernetes
 # leader, all at once, and measure how long the app on the other two can't read sessions.
 #   scripts/ha-local.sh up && docker build -t urdnot-api:test . && scripts/redis-failover-test.sh
-# Fails if sessions are away for more than GOAL seconds (default 30). The cluster is only
-# good for one run: the server stays off. Logs go to infra/week12/local/redis-failover/.
+# Fails if sessions are away for more than GOAL seconds (default 30), or if the server's
+# Redis doesn't come back as a copy once the server is on again. Logs go to infra/week12/local/redis-failover/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 goal="${GOAL:-30}" watch="${WATCH:-150}" ns=urdnot-ha
@@ -74,9 +74,16 @@ done
 for pod in $(kube -n "$ns" get pods -l app=sessions -o jsonpath="{range .items[?(@.spec.nodeName!='$victim')]}{.metadata.name}{' '}{end}"); do
   kube -n "$ns" logs "$pod" -c prober --since-time="$since" > "$out/$pod.txt"
 done
+# The old primary must follow the new one now, or the next failure finds no spare.
+docker start "$victim" >/dev/null
+follows() { kube -n "$ns" exec "redis-ha-$target" -c redis -- redis-cli info replication | tr -d '\r' | grep -qx "$1"; }
+rejoined=no
+if wait_for 240 follows role:slave && wait_for 60 follows master_link_status:up && wait_for 60 complete; then rejoined=yes; fi
+echo "old primary is back as a copy: $rejoined"
+
 echo "Sentinel: $(cat "$out"/sentinel-*.log | grep -c 'Failed to resolve' || true) failed name lookups, $(cat "$out"/sentinel-*.log | grep -c '+tilt' || true) freezes (TILT)"
 # Away: from the cut until the last failed answer arrived.
-awk -v cut="$cut" -v goal="$goal" -v watch="$watch" '
+awk -v rejoined="$rejoined" -v cut="$cut" -v goal="$goal" -v watch="$watch" '
   FNR == 1 { files++; name[files] = FILENAME }
   $1 >= cut - 1 { n[files]++; if ($2 != 200) { bad[files]++; end = $1 + $3 - cut; if (end > away[files]) away[files] = end } }
   END {
@@ -86,5 +93,6 @@ awk -v cut="$cut" -v goal="$goal" -v watch="$watch" '
       if (away[f] > goal) failed = 1
       printf "app %d: sessions away for %.1f s, %d of %d reads failed\n", f, away[f], bad[f], n[f]
     }
+    if (rejoined != "yes") failed = 1
     print (failed ? "FAILED" : "passed") ", goal " goal " s"; exit failed
   }' "$out"/sessions-*.txt

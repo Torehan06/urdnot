@@ -226,11 +226,27 @@ of the end result:
 - **One of 15 power cuts did not heal by itself.** The remaining database copy no longer
   matched the new primary, so the operator shut it off. Writes waited until the dead server
   was back, and the copy had to be rebuilt by hand.
-- **Sessions stayed away for 70 to 128 seconds** in the five runs where the server also held
+- **Sessions stayed away for 70 to over 128 seconds** in the five runs where the server also held
   the Redis primary. Sentinel froze while looking up a name through DNS, which had lost a
-  server too. This is not fixed yet.
+  server too. Fixed afterwards, see below.
 - **The first backup had failed unnoticed**, so there was nothing to restore from.
   `scripts/ha-deploy.sh` now repeats it until one completes; the restores above came after that.
+
+### Losing the Redis primary and DNS together
+
+[`scripts/redis-failover-test.sh`](scripts/redis-failover-test.sh) repeats the session outage on three
+servers in Docker: it cuts the one that holds the Redis primary, a DNS Pod and the Kubernetes
+leader, and reads a session five times a second on the other two. Five runs of each version
+in GitHub Actions:
+
+| Redis, Sentinel and the app find each other by | Sessions away | Sentinel freezes |
+|---|---|---|
+| Names | 73 to over 150 s | 2 or 3 per run |
+| Addresses, but the app still by names | 10.4 to 11.6 s | None |
+| **Addresses** | **6.8 to 7.1 s** | **None** |
+
+The test runs on every change to this part. The fix has not been repeated on Google Cloud, so
+the table of cloud results above still shows the old setup.
 
 Limits:
 
