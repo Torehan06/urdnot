@@ -1,3 +1,4 @@
+{{- if .Values.postgres.enabled }}
 # Postgres: headless Service and single-replica StatefulSet, as in
 # infra/week5/postgres.yaml.
 apiVersion: v1
@@ -89,3 +90,4 @@ spec:
         resources:
           requests:
             storage: {{ .Values.postgres.storage }}
+{{- end }}

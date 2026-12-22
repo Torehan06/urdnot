@@ -14,15 +14,16 @@ or apply steps in the [workflow](../../.github/workflows/terraform.yml).
 ## Before a real run
 
 Obtain approval for the target, account, region, cost and teardown window first.
-Use an isolated sandbox account/project and a delegated public test zone. Confirm
-there is no existing record at the chosen name. If the same parent domain is
+Use an isolated sandbox account/project. A public DNS zone is optional: leave
+`zone_name` (AWS) or `managed_zone` (GCP) unset and Terraform skips DNS.
+With a zone, confirm there is no existing record at the chosen name. If the same parent domain is
 used for both labs, delegate distinct subzones to the two DNS services. Two
 independent authoritative zones with the same name will not combine.
 
 | Target | Access and prerequisites | Defaults |
 | --- | --- | --- |
-| `aws` | Short-lived AWS profile with VPC, EC2, public SSM parameter read and Route 53 access. Check `aws sts get-caller-identity`. Use the zone domain as `zone_name`. | Frankfurt, t3.large, 32 GiB gp3, Elastic IP, `urdnot-aws.<zone>` |
-| `gcp` | Application Default Credentials, billing, Compute Engine and Cloud DNS APIs enabled. Check the project ID and ADC identity. Use the zone resource name as `managed_zone`. The project must permit instance metadata SSH keys and external IPs. | europe-west3-a, e2-standard-2, 32 GiB pd-balanced, static IPv4, `urdnot-gcp.<zone>` |
+| `aws` | Short-lived AWS profile with VPC, EC2, public SSM parameter read and, with a zone, Route 53 access. Check `aws sts get-caller-identity`. Use the zone domain as `zone_name`, or leave it unset. | Frankfurt, m7i-flex.large, 32 GiB gp3, Elastic IP, `urdnot-aws.<zone>` or the unresolvable `urdnot-aws.internal` |
+| `gcp` | Application Default Credentials, billing, Compute Engine API enabled and, with a zone, the Cloud DNS API. Check the project ID and ADC identity. Use the zone resource name as `managed_zone`, or leave it unset. The project must permit instance metadata SSH keys and external IPs. | europe-west3-a, e2-standard-2, 32 GiB pd-balanced, static IPv4, `urdnot-gcp.<zone>` or the unresolvable `urdnot-gcp.internal` |
 
 Use an OpenSSH public key with its matching private key in your SSH agent.
 Use your current internet-facing IPv4 without a prefix. The reserved example
@@ -42,16 +43,17 @@ terraform -chdir="$root" show lab.tfplan
 ```
 
 Review the plan, including all replacements. The next command **spends money**
-and changes DNS. A saved plan skips the interactive approval prompt.
+and, with a zone, changes DNS. A saved plan skips the interactive approval prompt.
 
 ```sh
 terraform -chdir="$root" apply lab.tfplan
 host="$(terraform -chdir="$root" output -raw hostname)"
-terraform -chdir="$root" output -raw public_ip
-dig +short "$host" A
+ip="$(terraform -chdir="$root" output -raw public_ip)"
+echo "$host $ip"
+dig +short "$host" A              # skip this without a zone
 ```
 
-Wait for DNS to match the output and verify the SSH host key independently
+With a zone, wait for DNS to match the address. Always verify the SSH host key independently
 through the provider's console before accepting it. Boot can take several minutes.
 Check `sudo journalctl -u k3s` over SSH. For earlier failures check
 `/var/log/cloud-init-output.log` on EC2 or `sudo journalctl -u google-startup-scripts`
@@ -60,11 +62,11 @@ input and reviewing another plan.
 
 ## Deploy through the tunnel
 
-Keep a separate terminal running this tunnel, substituting the DNS output.
+Keep a separate terminal running this tunnel, substituting the `public_ip` output.
 Only localhost on the laptop can reach the forwarded port.
 
 ```sh
-ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:16443:127.0.0.1:6443 ubuntu@YOUR_HOST
+ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:16443:127.0.0.1:6443 ubuntu@YOUR_IP
 ```
 
 In the original shell, keep the kubeconfig isolated from your normal contexts.
@@ -75,7 +77,7 @@ hex database password. Keep the same password across upgrades of an existing PVC
 umask 077
 mkdir -p infra/week10/local
 export KUBECONFIG="$PWD/infra/week10/local/$cloud.yaml"
-ssh "ubuntu@$host" sudo cat /etc/rancher/k3s/k3s.yaml |
+ssh "ubuntu@$ip" sudo cat /etc/rancher/k3s/k3s.yaml |
   sed 's/127.0.0.1:6443/127.0.0.1:16443/' > "$KUBECONFIG"
 kubectl get nodes -o wide
 kubectl -n kube-system rollout status deploy/traefik --timeout=5m
@@ -94,7 +96,7 @@ kubectl -n urdnot-staging get pods,hpa,pvc,ingress
 kubectl -n kube-system port-forward svc/traefik 18080:80
 ```
 
-From another terminal, replace YOUR_HOST with the same DNS name and expect
+From another terminal, replace YOUR_HOST with the `hostname` output and expect
 200 from both `/healthz` and `/readyz`. The Host header selects the Ingress.
 The encrypted SSH tunnel protects the connection across the internet.
 

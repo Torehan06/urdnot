@@ -69,6 +69,9 @@ spec:
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: urdnot-api
+          # Spread each release on its own. Otherwise Pods of the old release
+          # count too, and a rollout can leave the new ones on the same node.
+          matchLabelKeys: [pod-template-hash]
       containers:
         - name: api
           image: {{ include "urdnot.apiImage" . }}
@@ -87,9 +90,13 @@ spec:
                   name: {{ include "urdnot.secretName" . }}
                   key: POSTGRES_PASSWORD
             - name: DATABASE_URL
-              value: postgresql://urdnot:$(POSTGRES_PASSWORD)@postgres:5432/urdnot
+              value: postgresql://urdnot:$(POSTGRES_PASSWORD)@{{ .Values.postgres.host }}:5432/urdnot
             - name: REDIS_URL
               value: redis://redis:6379/0
+            {{- with .Values.api.redisSentinels }}
+            - name: REDIS_SENTINELS
+              value: {{ . | quote }}
+            {{- end }}
           startupProbe:
             httpGet:
               path: /healthz
@@ -105,7 +112,7 @@ spec:
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /readyz
+              path: {{ .Values.api.readinessPath }}
               port: http
             periodSeconds: 5
             timeoutSeconds: 2

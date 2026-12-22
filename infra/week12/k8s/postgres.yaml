@@ -1,0 +1,47 @@
+# Three Postgres instances, one per server, run by the CloudNativePG operator.
+# The Service urdnot-db-rw always points at the current primary.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: urdnot-db
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie@sha256:ec2ed3404e89fff99643901b58a2a34c46a46345fe69a3d96500b82f995c327b
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  postgresql:
+    # A write is confirmed only after a second server has it on disk. Losing one
+    # server therefore loses no confirmed write. Losing two stops writes.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+      # Promote only when enough copies answer to be sure that one of them has every
+      # confirmed write. Without this the operator may promote a copy that is behind.
+      failoverQuorum: true
+  # Writes waiting for a second copy each hold a connection. Without a limit they
+  # take all 100, and the copy they are waiting for can't connect any more.
+  managed:
+    roles:
+      - name: urdnot
+        ensure: present
+        login: true
+        connectionLimit: 60
+        passwordSecret:
+          name: urdnot-db-app
+  bootstrap:
+    initdb:
+      database: urdnot
+      owner: urdnot
+      secret:
+        name: urdnot-db-app
+  storage:
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

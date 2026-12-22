@@ -1,4 +1,4 @@
 project        = "example-project"
-managed_zone   = "example-zone"
+# managed_zone = "example-zone" # optional: an existing public Cloud DNS zone
 operator_ip    = "192.0.2.10"
 ssh_public_key = "ssh-ed25519 REPLACE_WITH_PUBLIC_KEY"

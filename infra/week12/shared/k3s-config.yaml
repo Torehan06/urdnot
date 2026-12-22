@@ -1,0 +1,10 @@
+# The same settings on all three servers, in Docker and in the cloud.
+write-kubeconfig-mode: "0600"
+# Kubernetes waits 50 seconds before it calls a silent server dead, then another
+# 300 before it starts replacements for its Pods. Servers report every 10 seconds,
+# so 20 seconds is two missed reports. Shorter would mistake a hiccup for a crash.
+kube-controller-manager-arg:
+  - node-monitor-grace-period=20s
+kube-apiserver-arg:
+  - default-not-ready-toleration-seconds=30
+  - default-unreachable-toleration-seconds=30

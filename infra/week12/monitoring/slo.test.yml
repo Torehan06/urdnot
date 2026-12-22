@@ -1,0 +1,52 @@
+rule_files: [slo.yml]
+evaluation_interval: 1m
+tests:
+  - name: Healthy, three Pods
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="urdnot-api",pod="a",path="/api/session",status="200"}'
+        values: '0+600x120'
+      - series: 'up{job="urdnot-api",pod="a",ready="true"}'
+        values: '1+0x120'
+      - series: 'up{job="urdnot-api",pod="b",ready="true"}'
+        values: '1+0x120'
+      - series: 'up{job="urdnot-api",pod="c",ready="true"}'
+        values: '1+0x120'
+    alert_rule_test:
+      - {eval_time: 2h, alertname: UrdnotBudgetBurnFast, exp_alerts: []}
+      - {eval_time: 2h, alertname: UrdnotBudgetBurnSlow, exp_alerts: []}
+      - {eval_time: 2h, alertname: UrdnotReducedRedundancy, exp_alerts: []}
+  # 10% errors from minute 60 to 80, then healthy again.
+  - name: An outage alerts, and the fast alert ends soon after it
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="urdnot-api",pod="a",path="/api/hollows",status="200"}'
+        values: '0+600x120'
+      - series: 'http_requests_total{job="urdnot-api",pod="a",path="/api/hollows",status="503"}'
+        values: '0+0x60 60+60x19 1200+0x40'
+      - series: 'http_requests_total{job="urdnot-api",pod="a",path="/healthz",status="503"}'
+        values: '0+9000x120'
+    alert_rule_test:
+      - {eval_time: 59m, alertname: UrdnotBudgetBurnFast, exp_alerts: []}
+      - eval_time: 78m
+        alertname: UrdnotBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: Errors are using up the monthly budget more than 14 times too fast.}
+      - {eval_time: 90m, alertname: UrdnotBudgetBurnFast, exp_alerts: []}
+  - name: One server gone
+    interval: 15s
+    input_series:
+      - series: 'up{job="urdnot-api",pod="a",ready="true"}'
+        values: '1+0x20'
+      - series: 'up{job="urdnot-api",pod="b",ready="true"}'
+        values: '1+0x20'
+      - series: 'up{job="urdnot-api",pod="c",ready="false"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - {eval_time: 45s, alertname: UrdnotReducedRedundancy, exp_alerts: []}
+      - eval_time: 3m
+        alertname: UrdnotReducedRedundancy
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: Fewer than three API Pods are Ready.}

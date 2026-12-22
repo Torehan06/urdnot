@@ -22,6 +22,7 @@ import psycopg
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 import redis
+from redis.sentinel import Sentinel
 from starlette.concurrency import run_in_threadpool
 
 
@@ -56,6 +57,17 @@ def configure_logging():
 
 log = logging.getLogger("urdnot-api")
 access_log = logging.getLogger("urdnot-api.access")
+
+
+def parse_sentinels(value):
+    """Turn "host:26379,host:26379" into the list of pairs redis-py expects."""
+    pairs = []
+    for item in value.split(","):
+        host, separator, port = item.strip().rpartition(":")
+        if not separator or not host or not port.isdigit():
+            raise ValueError("REDIS_SENTINELS must be a comma-separated list of host:port")
+        pairs.append((host, int(port)))
+    return pairs
 
 
 class RequestMetrics:
@@ -125,6 +137,13 @@ def clan_secret():
 def create_app():
     database_url = os.getenv("DATABASE_URL") or None
     redis_url = os.getenv("REDIS_URL") or None
+    # With Sentinels, the current primary is looked up on every new connection,
+    # so after a failover the app follows it without a restart. REDIS_URL then
+    # only turns Redis on; its host is not used.
+    sentinel_list = os.getenv("REDIS_SENTINELS")
+    sentinels = parse_sentinels(sentinel_list) if sentinel_list else None
+    if sentinels and not redis_url:
+        raise ValueError("REDIS_SENTINELS needs REDIS_URL to be set as well")
     storage_mode = "postgres" if database_url else "in-memory"
     counter_mode = "redis" if redis_url else "in-process"
     # Where sessions live decides whether replicas are interchangeable. In
@@ -178,10 +197,22 @@ def create_app():
         nonlocal redis_client
         with lock:
             if redis_client is None:
-                redis_client = redis.Redis.from_url(
-                    redis_url, socket_connect_timeout=2, socket_timeout=2,
-                    retry=redis.retry.Retry(redis.backoff.NoBackoff(), 0),
-                )
+                options = {
+                    "socket_connect_timeout": 2, "socket_timeout": 2,
+                    "retry": redis.retry.Retry(redis.backoff.NoBackoff(), 0),
+                }
+                if sentinels:
+                    # Ask the next Sentinel at once if one is dead. By default
+                    # redis-py retries the same one with growing pauses, which
+                    # held new Pods' first requests for up to 18 seconds.
+                    redis_client = Sentinel(sentinels, sentinel_kwargs={
+                        "socket_connect_timeout": 0.5, "socket_timeout": 0.5,
+                        "retry": redis.retry.Retry(redis.backoff.NoBackoff(), 0),
+                    }).master_for(
+                        os.getenv("REDIS_SENTINEL_MASTER") or "urdnot", **options
+                    )
+                else:
+                    redis_client = redis.Redis.from_url(redis_url, **options)
             return redis_client
 
     @asynccontextmanager

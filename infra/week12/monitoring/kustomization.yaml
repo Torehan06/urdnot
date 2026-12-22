@@ -1,0 +1,21 @@
+# The Week 11 stack plus the reliability target: rules, alerts and one dashboard.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../week11
+configMapGenerator:
+  - name: urdnot-prometheus
+    behavior: merge
+    files:
+      - slo.yml
+  - name: urdnot-grafana
+    behavior: merge
+    files:
+      - slo.json
+patches:
+  # Week 11 mounts its files one by one, so the new dashboard needs its own mount.
+  - target: {kind: Deployment, name: urdnot-grafana}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: {name: config, mountPath: /etc/urdnot/dashboards/slo.json, subPath: slo.json, readOnly: true}

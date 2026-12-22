@@ -1,3 +1,4 @@
+{{- if .Values.redis.enabled }}
 # Redis: headless Service and single-replica StatefulSet, as in
 # infra/week5/redis.yaml.
 apiVersion: v1
@@ -74,3 +75,4 @@ spec:
         resources:
           requests:
             storage: {{ .Values.redis.storage }}
+{{- end }}

@@ -9,6 +9,8 @@ It is the application layer for a 12-week DevOps curriculum that takes a service
 | `PORT` | `8000` | HTTP listen port. |
 | `DATABASE_URL` | Unset | Postgres connection URL; unset or empty uses an in-memory dict. |
 | `REDIS_URL` | Unset | Redis connection URL for the counter and for sessions; unset or empty keeps both in the process's memory. |
+| `REDIS_SENTINELS` | Unset | Comma-separated `host:port` list of Redis Sentinels. When set (with `REDIS_URL`), the app asks them for the current primary on each new connection and follows a failover. |
+| `REDIS_SENTINEL_MASTER` | `urdnot` | Name the Sentinels use for the primary. |
 | `SESSION_TTL_SECONDS` | `3600` | A session expires this many seconds after its last request. Read at startup; must be at least 1. |
 | `APP_VERSION` | `0.1.0` | Version displayed on the home page. |
 | `APP_REVISION` | `unknown` | Git commit the image was built from, displayed on the home page. The Dockerfile sets it from the `REVISION` build argument. |
@@ -79,7 +81,7 @@ The charge handler runs real Python computation in a worker thread and measures 
 
 On SIGTERM, the entry point tells Uvicorn to stop accepting connections, waits for in-flight requests and application cleanup, and exits with status 0. Allow enough termination grace time for the active workload.
 
-The repository contains the application and its documentation. The completed Ubuntu, Bash, Nginx, SSH, DNS, and firewall lab configuration is documented in [infra/week1](infra/week1/README.md). The `app/` directory holds the service; `infra/` holds server and deployment configuration, one folder per curriculum week. [`compose.yaml`](compose.yaml) runs the service with Postgres and Redis (Week 3). [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tests every push and pull request and publishes the image on `main` (Week 4). [`infra/week5`](infra/week5/README.md) deploys the service, Postgres, and Redis to Kubernetes (Week 5). [`infra/week6`](infra/week6/README.md) is an overlay on top of it: an Ingress for `urdnot.localhost` and a clan secret mounted as a file that can be rotated without a restart (Week 6). [`infra/week7`](infra/week7/README.md) packages all of it as a Helm chart with a values file per environment (Week 7). [`infra/week8`](infra/week8/README.md) and [`scripts/deploy.sh`](scripts/deploy.sh) deploy a published image with `helm upgrade`, by hand or from the pipeline (Week 8). [`infra/week9`](infra/week9/README.md) and [`scripts/load-test.sh`](scripts/load-test.sh) put load on the service with k6 and watch the chart's HorizontalPodAutoscaler add and remove Pods (Week 9). [`infra/week10`](infra/week10/README.md) and [`scripts/check-terraform.sh`](scripts/check-terraform.sh) provision isolated single-node k3s labs on AWS and Google Cloud with Terraform (Week 10). [`infra/week11`](infra/week11/README.md), [`scripts/check-monitoring.sh`](scripts/check-monitoring.sh) and [`scripts/monitoring-smoke.sh`](scripts/monitoring-smoke.sh) deploy Prometheus and Grafana into the application namespace to scrape every API Pod, test alerting rules, and serve a provisioned dashboard (Week 11).
+The repository contains the application, its infrastructure and the runbooks. The completed Ubuntu, Bash, Nginx, SSH, DNS, and firewall lab configuration is documented in [infra/week1](infra/week1/README.md). The `app/` directory holds the service; `infra/` holds server and deployment configuration, one folder per curriculum week. [`compose.yaml`](compose.yaml) runs the service with Postgres and Redis (Week 3). [`.github/workflows/ci.yml`](.github/workflows/ci.yml) tests every push and pull request and publishes the image on `main` (Week 4). [`infra/week5`](infra/week5/README.md) deploys the service, Postgres, and Redis to Kubernetes (Week 5). [`infra/week6`](infra/week6/README.md) is an overlay on top of it: an Ingress for `urdnot.localhost` and a clan secret mounted as a file that can be rotated without a restart (Week 6). [`infra/week7`](infra/week7/README.md) packages all of it as a Helm chart with a values file per environment (Week 7). [`infra/week8`](infra/week8/README.md) and [`scripts/deploy.sh`](scripts/deploy.sh) deploy a published image with `helm upgrade`, by hand or from the pipeline (Week 8). [`infra/week9`](infra/week9/README.md) and [`scripts/load-test.sh`](scripts/load-test.sh) put load on the service with k6 and watch the chart's HorizontalPodAutoscaler add and remove Pods (Week 9). [`infra/week10`](infra/week10/README.md) and [`scripts/check-terraform.sh`](scripts/check-terraform.sh) provision isolated single-node k3s labs on AWS and Google Cloud with Terraform (Week 10). [`infra/week11`](infra/week11/README.md), [`scripts/check-monitoring.sh`](scripts/check-monitoring.sh) and [`scripts/monitoring-smoke.sh`](scripts/monitoring-smoke.sh) deploy Prometheus and Grafana into the application namespace to scrape every API Pod, test alerting rules, and serve a provisioned dashboard (Week 11).
 
 ## Run in a container
 
@@ -153,6 +155,55 @@ Cloud. Run `scripts/check-terraform.sh` for credential-free checks. Follow the
 [cloud runbook](infra/week10/README.md) for an approved, billable single-node
 k3s lab, the SSH tunnel, staging deployment and teardown. CI uses mock providers
 and keeps its existing temporary kind deployment.
+
+## Surviving a lost server
+
+[`infra/week12`](infra/week12/README.md) runs the service on three servers in three
+Google Cloud zones. `scripts/ha-failure.sh` breaks one part while simulated users keep
+working and counts what they lost.
+
+```mermaid
+flowchart TB
+  users[Users] --> lb[Load balancer: one address]
+  lb --> a & b & c
+  subgraph a[Server, zone a]
+    a1[Traefik, API, Postgres, Redis]
+  end
+  subgraph b[Server, zone b]
+    b1[Traefik, API, Postgres, Redis]
+  end
+  subgraph c[Server, zone c]
+    c1[Traefik, API, Postgres, Redis]
+  end
+  a & b & c -->|database backups| bucket[(Storage bucket)]
+```
+
+- **Three k3s servers**, because the control plane needs a majority to survive a loss.
+- **Postgres** has one primary and two copies. A write is confirmed only once a second server has it.
+- **Redis** has one primary and two copies, with Sentinel choosing a new primary. It copies
+  after answering, so a crash can lose the last moments of sessions and counts.
+- **Backups** go to a bucket outside the cluster.
+
+Measured on 2026-12-22 with 50 simulated users outside the cluster:
+
+| Failure | Goal | Result | Met? |
+|---|---|---|---|
+| API Pod | No failed requests | 0 of 1428 failed | Yes |
+| Redis primary | Sessions back within 15 s | 7.0 s, nobody logged out | Yes |
+| Postgres primary | Writes back within 45 s | 28.2 s, 0 of 74 confirmed writes lost | Yes |
+| Whole server | Pages back within 30 s | 2.5 s | Yes |
+| Whole server | Writes back within 60 s | **91.8 s**, 0 of 140 confirmed writes lost | **No** |
+| Restore from backup | Under 10 minutes | 62 s, all 1122 rows identical | Yes |
+
+The server in this test led both the cluster and the database, which is the worst case.
+
+Limits:
+
+- Each number is one run lasting minutes, with simulated users. The target of 99.9% over 30 days has not been tested.
+- Earlier runs exposed faults that were then fixed, and one power cut did not recover by
+  itself. The API Pod test ran before those fixes, the others after them.
+- Everything is in one region, including the backups.
+- Prometheus and Grafana run once, so losing their server also loses monitoring.
 
 ## Monitoring
 

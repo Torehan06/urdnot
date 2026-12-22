@@ -1,0 +1,27 @@
+# Backups go to a bucket outside the cluster. scripts/ha-deploy.sh fills in its name.
+# No key file: the servers' own Google identity may use this one bucket.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: urdnot-backup
+spec:
+  retentionPolicy: 7d
+  configuration:
+    destinationPath: gs://BACKUP_BUCKET/postgres
+    googleCredentials:
+      gkeEnvironment: true
+    wal:
+      compression: gzip
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: urdnot-db-daily
+spec:
+  schedule: "0 0 2 * * *" # seconds first: 02:00 every day
+  immediate: true
+  cluster:
+    name: urdnot-db
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

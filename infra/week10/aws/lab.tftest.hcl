@@ -26,12 +26,26 @@ run "lab" {
     error_message = "Only the operator should reach SSH."
   }
   assert {
-    condition     = data.aws_route53_zone.lab.private_zone == false && output.hostname == "urdnot-aws.example.org" && one(aws_route53_record.node.records) == output.public_ip && aws_eip.node.instance == aws_instance.node.id
+    condition     = data.aws_route53_zone.lab[0].private_zone == false && output.hostname == "urdnot-aws.example.org" && one(aws_route53_record.node[0].records) == output.public_ip && aws_eip.node.instance == aws_instance.node.id
     error_message = "The lab name must resolve to the node's static IP."
   }
   assert {
     condition     = aws_instance.node.metadata_options[0].http_tokens == "required" && aws_instance.node.root_block_device[0].encrypted && aws_instance.node.user_data == file("${path.module}/../shared/bootstrap.sh")
     error_message = "Check instance metadata, disk and bootstrap."
+  }
+}
+
+run "without_domain" {
+  variables {
+    zone_name = null
+  }
+  assert {
+    condition     = length(data.aws_route53_zone.lab) == 0 && length(aws_route53_record.node) == 0
+    error_message = "No Route 53 lookup or record should exist without a zone."
+  }
+  assert {
+    condition     = output.hostname == "urdnot-aws.internal" && output.public_ip == "203.0.113.1"
+    error_message = "The lab still needs an Ingress name and a public address."
   }
 }
 
