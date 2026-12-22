@@ -11,7 +11,9 @@ api:
     maxReplicas: 6
 postgres:
   enabled: false
-  host: urdnot-db-rw # CloudNativePG keeps this Service on the current primary
+  # The address of the Service urdnot-db-rw, which CloudNativePG keeps on the current primary.
+  # By name, a lost DNS Pod made waiting writes hold up session requests too.
+  host: "$(URDNOT_DB_RW_SERVICE_HOST)"
 redis:
   enabled: false
 ingress:
