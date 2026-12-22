@@ -1,5 +1,7 @@
 # Week 12 runbook: three servers
 
+The architecture, results and limits are in the [main README](../../README.md#surviving-a-lost-server).
+
 | Path | What it is |
 |---|---|
 | `gcp/` | Terraform: three VMs in three zones, load balancer, firewall, backup bucket |
