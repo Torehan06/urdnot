@@ -13,8 +13,9 @@ variable "region" {
 }
 
 variable "managed_zone" {
-  description = "Name of an existing public Cloud DNS managed zone in this project."
+  description = "Name of an existing public Cloud DNS managed zone in this project. Leave null to run without a domain."
   type        = string
+  default     = null
 }
 
 variable "operator_ip" {
@@ -35,7 +36,8 @@ variable "ssh_public_key" {
 }
 
 data "google_dns_managed_zone" "lab" {
-  name = var.managed_zone
+  count = var.managed_zone == null ? 0 : 1
+  name  = var.managed_zone
 }
 
 resource "google_compute_network" "lab" {
@@ -94,21 +96,24 @@ resource "google_compute_instance" "node" {
 }
 
 resource "google_dns_record_set" "node" {
+  count        = var.managed_zone == null ? 0 : 1
   managed_zone = var.managed_zone
-  name         = "urdnot-gcp.${data.google_dns_managed_zone.lab.dns_name}"
+  name         = "urdnot-gcp.${data.google_dns_managed_zone.lab[0].dns_name}"
   type         = "A"
   ttl          = 300
   rrdatas      = [google_compute_address.node.address]
   lifecycle {
     precondition {
-      condition     = data.google_dns_managed_zone.lab.visibility == "public"
+      condition     = data.google_dns_managed_zone.lab[0].visibility == "public"
       error_message = "Select a public managed zone."
     }
   }
 }
 
+# The Ingress matches this Host header. Without a zone the name has no DNS record,
+# so connect to public_ip and send the name as a header through the tunnel.
 output "hostname" {
-  value = trimsuffix(google_dns_record_set.node.name, ".")
+  value = var.managed_zone == null ? "urdnot-gcp.internal" : trimsuffix(google_dns_record_set.node[0].name, ".")
 }
 
 output "public_ip" {

@@ -11,8 +11,9 @@ variable "region" {
 }
 
 variable "zone_name" {
-  description = "Existing public Route 53 hosted zone name."
+  description = "Existing public Route 53 hosted zone name. Leave null to run without a domain."
   type        = string
+  default     = null
 }
 
 variable "operator_ip" {
@@ -33,6 +34,7 @@ variable "ssh_public_key" {
 }
 
 data "aws_route53_zone" "lab" {
+  count        = var.zone_name == null ? 0 : 1
   name         = var.zone_name
   private_zone = false
 }
@@ -93,7 +95,7 @@ resource "aws_key_pair" "operator" {
 
 resource "aws_instance" "node" {
   ami                         = data.aws_ssm_parameter.ubuntu.value
-  instance_type               = "t3.large"
+  instance_type               = "m7i-flex.large" # 2 vCPU, 8 GiB, allowed on the AWS free plan
   subnet_id                   = aws_subnet.node.id
   vpc_security_group_ids      = [aws_security_group.node.id]
   key_name                    = aws_key_pair.operator.key_name
@@ -111,9 +113,6 @@ resource "aws_instance" "node" {
     volume_type = "gp3"
     encrypted   = true
   }
-  credit_specification {
-    cpu_credits = "standard"
-  }
   lifecycle {
     ignore_changes = [ami]
   }
@@ -125,15 +124,18 @@ resource "aws_eip" "node" {
 }
 
 resource "aws_route53_record" "node" {
-  zone_id = data.aws_route53_zone.lab.zone_id
-  name    = "urdnot-aws.${trimsuffix(data.aws_route53_zone.lab.name, ".")}"
+  count   = var.zone_name == null ? 0 : 1
+  zone_id = data.aws_route53_zone.lab[0].zone_id
+  name    = "urdnot-aws.${trimsuffix(data.aws_route53_zone.lab[0].name, ".")}"
   type    = "A"
   ttl     = 300
   records = [aws_eip.node.public_ip]
 }
 
+# The Ingress matches this Host header. Without a zone the name has no DNS record,
+# so connect to public_ip and send the name as a header through the tunnel.
 output "hostname" {
-  value = aws_route53_record.node.name
+  value = var.zone_name == null ? "urdnot-aws.internal" : aws_route53_record.node[0].name
 }
 
 output "public_ip" {
