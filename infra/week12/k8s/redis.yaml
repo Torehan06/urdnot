@@ -2,8 +2,15 @@
 # two agree the primary is gone, they promote a replica. The app asks a Sentinel
 # where the primary is (REDIS_SENTINELS).
 #
-# Each Pod gets its own Service. Its address stays the same when the Pod is
-# replaced, so Redis and Sentinel never have to resolve the name of a dead Pod.
+# Each Pod gets its own Service, whose address stays the same when the Pod is
+# replaced. Redis, Sentinel and the app use these addresses, never the names.
+# Sentinel does one thing at a time: while it waits for DNS it does nothing else,
+# and after a wait of 2 seconds it distrusts its own clock and won't replace a
+# primary for another 30 (TILT). A lost server takes a DNS Pod with it, so names
+# failed exactly when they were needed.
+#
+# Kubernetes gives every container the addresses as REDIS_HA_<n>_SERVICE_HOST, if
+# the Services exist first. That is why they are at the top of this file.
 apiVersion: v1
 kind: Service
 metadata:
@@ -56,19 +63,27 @@ kind: ConfigMap
 metadata:
   name: redis-ha
 data:
-  start-redis.sh: |
+  addresses.sh: |
     set -eu
-    self="$(hostname)"
-    ip="$(getent hosts "$self" | awk '{print $1}')"
+    # Stops here if an address is missing. Kubernetes then starts the container again.
+    redis_0="${REDIS_HA_0_SERVICE_HOST:?}" redis_1="${REDIS_HA_1_SERVICE_HOST:?}" redis_2="${REDIS_HA_2_SERVICE_HOST:?}"
+    case "$(hostname)" in
+      redis-ha-0) self="$redis_0" ;;
+      redis-ha-1) self="$redis_1" ;;
+      redis-ha-2) self="$redis_2" ;;
+      *) echo "unexpected Pod name $(hostname)" >&2; exit 1 ;;
+    esac
+  start-redis.sh: |
+    . /scripts/addresses.sh
     primary=""
     # Ask every Sentinel first: after a failover the old primary must come back as a replica.
-    for host in redis-ha-0 redis-ha-1 redis-ha-2; do
+    for host in "$redis_0" "$redis_1" "$redis_2"; do
       primary="$(timeout 2 redis-cli -h "$host" -p 26379 sentinel get-master-addr-by-name urdnot 2>/dev/null | head -1)" || true
-      case "$primary" in redis-ha-*) break ;; *) primary="" ;; esac
+      case "$primary" in "$redis_0" | "$redis_1" | "$redis_2") break ;; *) primary="" ;; esac
     done
     # Nobody answers only on the very first start, or after all three servers were down.
-    primary="${primary:-redis-ha-0}"
-    echo "starting $self, primary is $primary"
+    primary="${primary:-$redis_0}"
+    echo "starting $(hostname) as $self, primary is $primary"
     # A power cut can leave garbage at the end of the log, and Redis then refuses to
     # start. Drop up to 16 MB of it: a replica copies the data from the primary anyway.
     set -- redis-server --dir /data --appendonly yes --protected-mode no \
@@ -78,18 +93,15 @@ data:
     [ "$primary" = "$self" ] || set -- "$@" --replicaof "$primary" 6379
     exec "$@"
   start-sentinel.sh: |
-    set -eu
-    self="$(hostname)"
+    . /scripts/addresses.sh
     conf=/data/sentinel.conf
     # Kept on the volume: a Sentinel that forgot its identity would count as a new voter.
     if [ ! -s "$conf" ]; then
       cat > "$conf" <<CONF
     port 26379
     protected-mode no
-    sentinel resolve-hostnames yes
-    sentinel announce-hostnames yes
     sentinel announce-ip $self
-    sentinel monitor urdnot redis-ha-0 6379 2
+    sentinel monitor urdnot $redis_0 6379 2
     sentinel down-after-milliseconds urdnot 5000
     sentinel failover-timeout urdnot 15000
     sentinel parallel-syncs urdnot 1
