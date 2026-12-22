@@ -3,8 +3,8 @@
 #   scripts/ha-failure.sh <healthy|api|database|redis|server> [seconds]
 # healthy                break nothing: what the same users see on a good day
 # api, database, redis   kill that Pod without warning (for the last two: the primary)
-# server                 kill a whole server, the worst one: the database primary is first
-#                        moved to the server that also leads the Kubernetes control plane
+# server                 kill a whole server, the worst one: the primaries of the database and
+#                        of Redis are first moved to the server that leads the control plane
 # Settings: SITE (default http://127.0.0.1:8088), KILL (command that kills server
 # $1; default the Docker lab), USERS (50), RETRY (what users do when a request fails:
 # none, backoff or jitter; default jitter). The Kubernetes API of servers a, b, c is
@@ -44,12 +44,29 @@ move_database() { # to the instance on server $1, as "kubectl cnpg promote" does
   done
   echo "the database did not move to $target" >&2; return 1
 }
+move_redis() { # to the copy on server $1: Sentinel prefers the lowest priority number
+  local target i
+  target="$(kube get pods -l app.kubernetes.io/name=redis-ha -o jsonpath="{.items[?(@.spec.nodeName=='$1')].metadata.name}")"
+  [ "$target" != "$(redis_primary)" ] || return 0
+  for i in 0 1 2; do
+    kube exec "redis-ha-$i" -c redis -- redis-cli config set replica-priority "$([ "redis-ha-$i" = "$target" ] && echo 1 || echo 100)" >/dev/null
+  done
+  sleep 12 # Sentinel reads the priorities every 10 seconds
+  kube exec "$target" -c sentinel -- redis-cli -p 26379 sentinel failover urdnot >/dev/null
+  for _ in $(seq 1 30); do
+    sleep 2
+    [ "$(redis_primary)" != "$target" ] || break
+  done
+  for i in 0 1 2; do kube exec "redis-ha-$i" -c redis -- redis-cli config set replica-priority 100 >/dev/null; done
+  [ "$(redis_primary)" = "$target" ] || { echo "Redis did not move to $target" >&2; return 1; }
+  sleep 10 # let the other copies follow the new primary
+}
 
 [ "$(kube get nodes --no-headers | grep -cw Ready)" = 3 ] || { echo "all three servers must be Ready first" >&2; exit 1; }
 [ "$(kube get cluster urdnot-db -o jsonpath='{.status.readyInstances}')" = 3 ] || { echo "the database needs 3 ready instances first" >&2; exit 1; }
 [ "$(kube get statefulset redis-ha -o jsonpath='{.status.readyReplicas}')" = 3 ] || { echo "Redis needs 3 ready copies first" >&2; exit 1; }
 curl -fsS -m 5 --retry 3 --retry-all-errors -o /dev/null -H "Host: $host" "$site/readyz" || { echo "$site is not ready" >&2; exit 1; }
-[ "$what" != server ] || move_database "$(leader)"
+if [ "$what" = server ]; then worst="$(leader)"; move_database "$worst"; move_redis "$worst"; fi
 db="$(db_primary)" redis="$(redis_primary)"
 note "before: database primary $db on $(node_of "$db"), Redis primary $redis on $(node_of "$redis"), control plane led by $(leader)"
 
