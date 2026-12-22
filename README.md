@@ -245,8 +245,27 @@ in GitHub Actions:
 | Addresses, but the app still by names | 10.4 to 11.6 s | None |
 | **Addresses** | **6.8 to 7.1 s** | **None** |
 
-The test runs on every change to this part. The fix has not been repeated on Google Cloud, so
-the table of cloud results above still shows the old setup.
+The test runs on every change to this part.
+
+The fix was then repeated on Google Cloud: each of the four failures once with each kind of
+retry, 12 runs in all. This time the server that was cut off always held the Redis primary too.
+Sentinel never froze and named a new primary about 10 seconds after each cut. None of the
+6,529 confirmed writes was lost or stored twice.
+
+Those runs showed a second, shorter slowdown of sessions, 20 to 48 seconds after a cut, when
+users retry. The app still looked up the database by name. The likely cause is that writes
+waiting for DNS used up the app's threads, so session requests had to queue. With the database's
+address instead, two more cuts did not show it:
+
+| Server lost, users retry with | Database by | Sessions in trouble, first tries | Writes in trouble |
+|---|---|---|---|
+| Growing waits | Name | 24.1 s | 84.6 s |
+| Growing waits and jitter | Name | 10.3 s | 76.2 s |
+| Growing waits | Address | 9.4 s | 77.2 s |
+| Growing waits and jitter | Address | 7.6 s | 69.1 s |
+
+That is one run per row, so read it as a sign, not a measurement. Writes still miss their goal of
+60 seconds. The larger tables above show the setup before both changes.
 
 Limits:
 

@@ -72,6 +72,9 @@ because Sentinel stops working while DNS doesn't answer. If you delete those Ser
 addresses change: delete the StatefulSet and its PVCs too (everyone is logged out), then
 deploy again and restart the API Pods. The same goes for a cluster from before this change.
 
+The app also reaches the database by the address of the Service `urdnot-db-rw`. If you delete
+and recreate the database cluster, restart the API Pods.
+
 Restore drill: check with `kubectl -n urdnot-ha get backup` that a base backup completed.
 Then `kubectl -n urdnot-ha apply -f infra/week12/backup/restore.yaml`, time it until
 `kubectl -n urdnot-ha get cluster urdnot-db-restore` is healthy, and compare the rows.
