@@ -60,9 +60,10 @@ if [ -n "${BACKUP_BUCKET:-}" ]; then
   kubectl -n cert-manager wait --for=condition=Available deployment --all --timeout=180s
   plugin="$(fetch https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml \
     aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155)"
-  retry kubectl apply --server-side -f "$plugin"
   # The operator asks this plugin before every action, failover included. With one
   # copy, losing its server also blocked the database takeover.
+  apply_plugin() { sed 's/^  replicas: 1$/  replicas: 3/' "$plugin" | kubectl apply --server-side --force-conflicts -f - >/dev/null; }
+  retry apply_plugin
   spread barman-cloud 3
   kubectl -n cnpg-system rollout status deployment/barman-cloud --timeout=180s
   # WAL archiving on first, then the first base backup.

@@ -12,3 +12,10 @@ configMapGenerator:
     behavior: merge
     files:
       - slo.json
+patches:
+  # Week 11 mounts its files one by one, so the new dashboard needs its own mount.
+  - target: {kind: Deployment, name: urdnot-grafana}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: {name: config, mountPath: /etc/urdnot/dashboards/slo.json, subPath: slo.json, readOnly: true}
