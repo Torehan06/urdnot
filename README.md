@@ -185,7 +185,7 @@ flowchart TB
 - **Backups** go to a bucket outside the cluster.
 
 Measured on 2026-12-22 with 200 simulated users outside the cluster. Every failure was
-repeated 15 times. The times count first tries only, so retries can't hide an outage:
+repeated 15 times, the restore three times. The times count first tries only, so retries can't hide an outage:
 
 | Failure | Goal | Median (range) | Goal met |
 |---|---|---|---|
@@ -213,8 +213,8 @@ of the end result:
 | Whole server | Pages | 1.3% (1.1–2.3) | 1.3 → 0% | 1.6 → 0% |
 | Whole server | Writes | 44.9% (37.7–52.4) | 27.1 → 18.6% (5.6–73.3) | 35.5 → 21.5% (9.9–39.1) |
 
-- **Retries hide short outages, not long ones.** They cover about 10 seconds. Nobody saw a
-  failed page when a server died, but many writes still failed.
+- **Retries hide short outages, not long ones.** They cover about 10 seconds. With them,
+  nobody saw a failed page when a server died, but many writes still failed.
 - **Jitter spreads the load; it did not clearly save more requests.** After a Redis failure
   the busiest 0.1 seconds had 41 retries without jitter (38–55) and 27 with it (23–32). In
   the other failures, users fail at different moments anyway, and jitter made no difference.
@@ -223,8 +223,9 @@ of the end result:
 
 ### What the repeats exposed
 
-- **One of 15 power cuts needed a person.** The remaining database copy no longer matched the
-  new primary, so the operator shut it off, and writes waited until the dead server was back.
+- **One of 15 power cuts did not heal by itself.** The remaining database copy no longer
+  matched the new primary, so the operator shut it off. Writes waited until the dead server
+  was back, and the copy had to be rebuilt by hand.
 - **Sessions stayed away for 70 to 128 seconds** in the five runs where the server also held
   the Redis primary. Sentinel froze while looking up a name through DNS, which had lost a
   server too. This is not fixed yet.
