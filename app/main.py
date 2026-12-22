@@ -202,9 +202,12 @@ def create_app():
                     "retry": redis.retry.Retry(redis.backoff.NoBackoff(), 0),
                 }
                 if sentinels:
-                    # A dead Sentinel must not use up the whole request.
+                    # Ask the next Sentinel at once if one is dead. By default
+                    # redis-py retries the same one with growing pauses, which
+                    # held new Pods' first requests for up to 18 seconds.
                     redis_client = Sentinel(sentinels, sentinel_kwargs={
                         "socket_connect_timeout": 0.5, "socket_timeout": 0.5,
+                        "retry": redis.retry.Retry(redis.backoff.NoBackoff(), 0),
                     }).master_for(
                         os.getenv("REDIS_SENTINEL_MASTER") or "urdnot", **options
                     )

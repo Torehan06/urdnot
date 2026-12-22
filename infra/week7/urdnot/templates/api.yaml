@@ -69,6 +69,9 @@ spec:
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: urdnot-api
+          # Spread each release on its own. Otherwise Pods of the old release
+          # count too, and a rollout can leave the new ones on the same node.
+          matchLabelKeys: [pod-template-hash]
       containers:
         - name: api
           image: {{ include "urdnot.apiImage" . }}

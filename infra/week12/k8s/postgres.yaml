@@ -18,6 +18,19 @@ spec:
       method: any
       number: 1
       dataDurability: required
+      # Promote only when enough copies answer to be sure that one of them has every
+      # confirmed write. Without this the operator may promote a copy that is behind.
+      failoverQuorum: true
+  # Writes waiting for a second copy each hold a connection. Without a limit they
+  # take all 100, and the copy they are waiting for can't connect any more.
+  managed:
+    roles:
+      - name: urdnot
+        ensure: present
+        login: true
+        connectionLimit: 60
+        passwordSecret:
+          name: urdnot-db-app
   bootstrap:
     initdb:
       database: urdnot

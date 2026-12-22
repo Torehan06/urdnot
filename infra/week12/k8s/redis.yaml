@@ -69,7 +69,10 @@ data:
     # Nobody answers only on the very first start, or after all three servers were down.
     primary="${primary:-redis-ha-0}"
     echo "starting $self, primary is $primary"
+    # A power cut can leave garbage at the end of the log, and Redis then refuses to
+    # start. Drop up to 16 MB of it: a replica copies the data from the primary anyway.
     set -- redis-server --dir /data --appendonly yes --protected-mode no \
+      --aof-load-corrupt-tail-max-size 16777216 \
       --replica-announce-ip "$self" --min-replicas-to-write 1 --min-replicas-max-lag 10 \
       --repl-timeout 10
     [ "$primary" = "$self" ] || set -- "$@" --replicaof "$primary" 6379

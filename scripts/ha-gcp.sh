@@ -46,9 +46,11 @@ tunnel() { # each server's Kubernetes API on its own local port: a 6551, b 6552,
   echo $! > "$state/tunnel.$n"
 }
 launch() { # server, extra k3s arguments
+  # Without --node-name k3s uses Google's full host name, which can exceed the 63
+  # characters a Kubernetes label allows. The server then never registers.
   remote "$1" 'sudo mkdir -p /etc/rancher/k3s && sudo tee /etc/rancher/k3s/config.yaml >/dev/null' < infra/week12/shared/k3s-config.yaml
   remote "$1" 'sudo sh -c "umask 077; cat > /etc/rancher/k3s/token"' < "$state/token"
-  remote "$1" "sudo env INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC='server --token-file /etc/rancher/k3s/token --tls-san 127.0.0.1 --node-ip $(address "$1" networkIP) $2' /opt/urdnot/install.sh" >/dev/null
+  remote "$1" "sudo env INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC='server --node-name urdnot-ha-$1 --token-file /etc/rancher/k3s/token --tls-san 127.0.0.1 --node-ip $(address "$1" networkIP) $2' /opt/urdnot/install.sh" >/dev/null
 }
 
 case "${1:-}" in
@@ -64,7 +66,9 @@ case "${1:-}" in
     for n in b c; do launch "$n" "--server https://$first:6443"; done
     remote a sudo cat /etc/rancher/k3s/k3s.yaml | sed 's/:6443/:6551/' > "$state/kubeconfig"
     for n in a b c; do tunnel "$n"; done
-    sleep 3
+    for _ in $(seq 1 30); do
+      [ "$(KUBECONFIG="$state/kubeconfig" kubectl get nodes --no-headers 2>/dev/null | wc -l)" -ge 3 ] && break; sleep 2
+    done
     KUBECONFIG="$state/kubeconfig" kubectl wait --for=condition=Ready node --all --timeout=90s ;;
   image)
     docker save --platform linux/amd64 "${2:?image}" | gzip > "$state/image.tgz"

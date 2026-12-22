@@ -9,6 +9,11 @@ ns=urdnot-ha
 state=infra/week12/local
 mkdir -p "$state"; umask 077
 
+spread() { # deployment, replicas: never two copies on one server
+  local app; app="$(kubectl -n cnpg-system get deployment "$1" -o jsonpath='{.spec.selector.matchLabels}')"
+  kubectl -n cnpg-system patch deployment "$1" --type merge -p "{\"spec\":{\"replicas\":$2,\"template\":{\"spec\":{\"topologySpreadConstraints\":[{\"maxSkew\":1,\"topologyKey\":\"kubernetes.io/hostname\",\"whenUnsatisfiable\":\"DoNotSchedule\",\"labelSelector\":{\"matchLabels\":$app},\"matchLabelKeys\":[\"pod-template-hash\"]}]}}}}"
+}
+
 fetch() { # url, sha256: a release manifest that must not change under us
   local file="$state/$(basename "$1")"
   [ -s "$file" ] || curl -fsSL --retry 5 -o "$file" "$1"
@@ -26,6 +31,7 @@ if [ -n "${BACKUP_BUCKET:-}" ]; then
   kubectl apply --server-side -f "$certs" >/dev/null
 fi
 
+spread cnpg-controller-manager 2
 kubectl -n cnpg-system rollout status deployment cnpg-controller-manager --timeout=180s
 
 # k3s runs one DNS Pod. Without DNS the app finds neither database nor Redis.
@@ -55,11 +61,17 @@ if [ -n "${BACKUP_BUCKET:-}" ]; then
   plugin="$(fetch https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml \
     aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155)"
   retry kubectl apply --server-side -f "$plugin"
+  # The operator asks this plugin before every action, failover included. With one
+  # copy, losing its server also blocked the database takeover.
+  spread barman-cloud 3
   kubectl -n cnpg-system rollout status deployment/barman-cloud --timeout=180s
   # WAL archiving on first, then the first base backup.
   kubectl -n "$ns" patch cluster urdnot-db --type merge -p '{"spec":{"plugins":[{"name":"barman-cloud.cloudnative-pg.io","isWALArchiver":true,"parameters":{"barmanObjectName":"urdnot-backup"}}]}}'
+  # A backup requested before the operator has loaded the plugin fails for good.
+  for _ in $(seq 1 60); do
+    kubectl -n "$ns" get cluster urdnot-db -o jsonpath='{.status.pluginStatus[*].name}' | grep -q barman && break; sleep 3
+  done
   sed "s/BACKUP_BUCKET/$BACKUP_BUCKET/" infra/week12/backup/store.yaml | kubectl -n "$ns" apply -f -
-  sleep 5
   kubectl -n "$ns" wait --for=condition=Ready cluster/urdnot-db --timeout=300s
 fi
 
