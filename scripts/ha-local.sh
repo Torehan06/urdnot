@@ -52,7 +52,7 @@ case "${1:-}" in
   kill) docker kill "$(node "${2:?server a, b or c}")" ;;   # like pulling the plug
   start) docker start "$(node "${2:?server a, b or c}")" ;;
   down)
-    docker rm -f urdnot-ha-lb "$(node a)" "$(node b)" "$(node c)" >/dev/null
+    docker rm -f -v urdnot-ha-lb "$(node a)" "$(node b)" "$(node c)" >/dev/null
     docker volume rm "$(node a)" "$(node b)" "$(node c)" >/dev/null
     docker network rm "$net" >/dev/null ;;
   *) sed -n '3p' "$0"; exit 2 ;;

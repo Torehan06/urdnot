@@ -1,0 +1,49 @@
+# Loses the server that holds the Redis primary, on a three-server cluster in Docker,
+# and fails if the app can't read sessions again within 30 seconds. Five separate
+# clusters, because one good run proves little: the timing depends on chance.
+name: redis-failover
+
+on:
+  pull_request:
+    paths: &paths
+      - "app/main.py"
+      - "app/requirements.txt"
+      - "Dockerfile"
+      - "infra/week12/k8s/redis.yaml"
+      - "infra/week12/shared/k3s-config.yaml"
+      - "infra/week12/test/**"
+      - "infra/week12/values-ha.yaml"
+      - "scripts/ha-local.sh"
+      - "scripts/redis-failover-test.sh"
+      - ".github/workflows/redis-failover.yml"
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  failover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t urdnot-api:test .
+      - run: scripts/ha-local.sh up
+      - run: scripts/redis-failover-test.sh
+      - name: Show the Sentinel logs and cluster state
+        if: always()
+        run: |
+          tail -n +1 infra/week12/local/redis-failover/sentinel-*.log || true
+          for port in 6551 6552 6553; do
+            KUBECONFIG=infra/week12/local/docker/kubeconfig kubectl --server "https://127.0.0.1:$port" \
+              --request-timeout=5s get pods -A -o wide && break
+          done || true
