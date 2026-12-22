@@ -1,0 +1,76 @@
+# Used by scripts/redis-failover-test.sh: the app and a prober beside it, once per
+# server. The prober reads its session 5 times a second over localhost, so a failed
+# answer comes from the app or Redis and not from the network in front of them.
+# There is no database: only sessions are tested.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: session-prober
+data:
+  prober.py: |
+    import json
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+
+    url, cookie = "http://127.0.0.1:8000/api/session", None
+
+    def call(method, body=None):
+        headers = {"Content-Type": "application/json", **({"Cookie": cookie} if cookie else {})}
+        request = urllib.request.Request(url, method=method, headers=headers, data=body)
+        with urllib.request.urlopen(request, timeout=5) as answer:
+            return answer.status, (answer.headers.get("Set-Cookie") or "").split(";")[0]
+
+    def probe():
+        start = time.time()
+        try:
+            status, _ = call("GET")
+        except urllib.error.HTTPError as error:
+            status = error.code
+        except OSError:
+            status = 0
+        # When it was sent, the answer (0: none), how long that took.
+        print(f"{start:.2f} {status} {time.time() - start:.2f}", flush=True)
+
+    while not cookie:
+        try:
+            cookie = call("POST", json.dumps({"name": "prober"}).encode())[1]
+        except OSError:
+            time.sleep(1)
+    while True:
+        threading.Thread(target=probe, daemon=True).start()
+        time.sleep(0.2)
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sessions
+spec:
+  selector:
+    matchLabels:
+      app: sessions
+  template:
+    metadata:
+      labels:
+        app: sessions
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: api
+          image: &image docker.io/library/urdnot-api:test
+          imagePullPolicy: Never
+          env:
+            - {name: CLAN_SECRET, value: test-only}
+            - {name: REDIS_URL, value: "redis://redis:6379/0"}
+            - {name: REDIS_SENTINELS, value: "FROM_VALUES_HA"} # filled in by the script
+        - name: prober
+          image: *image
+          imagePullPolicy: Never
+          command: [python, /test/prober.py]
+          volumeMounts:
+            - {name: test, mountPath: /test}
+      volumes:
+        - name: test
+          configMap:
+            name: session-prober

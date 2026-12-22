@@ -21,11 +21,14 @@ CLAN_SECRET="$(sed -n 's/.*clanSecret: "\(.*\)"/\1/p' "$state/values-secrets.yam
 api=https://127.0.0.1:6551
 kube() { kubectl --server "$api" --request-timeout=5s -n "$ns" "$@"; }
 note() { echo "$(date -u +%H:%M:%S) $*" | tee -a "$out/timeline.txt"; }
-redis_primary() {
-  local i
+redis_primary() { # Sentinel answers with the address of the primary's Service
+  local i address
   for i in 0 1 2; do
-    kube exec "redis-ha-$i" -c sentinel -- timeout 2 redis-cli -p 26379 sentinel get-master-addr-by-name urdnot 2>/dev/null | head -1 | grep . && return
+    address="$(kube exec "redis-ha-$i" -c sentinel -- timeout 2 redis-cli -p 26379 sentinel get-master-addr-by-name urdnot 2>/dev/null | head -1)" || continue
+    [ -n "$address" ] || continue
+    kube get services -o jsonpath='{range .items[*]}{.spec.clusterIP} {.metadata.name}{"\n"}{end}' | awk -v a="$address" '$1 == a {print $2; found = 1} END {exit !found}' && return
   done
+  return 1
 }
 db_primary() { kube get cluster urdnot-db -o jsonpath='{.status.currentPrimary}'; }
 node_of() { kube get pod "$1" -o jsonpath='{.spec.nodeName}'; }

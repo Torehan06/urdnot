@@ -9,6 +9,7 @@ The architecture, results and limits are in the [main README](../../README.md#su
 | `k8s/` | Replicated Postgres, Redis with Sentinel, Traefik on every server |
 | `backup/` | Continuous Postgres backup to the bucket, and the restore drill |
 | `monitoring/` | Week 11 stack plus the 99.9% target, burn-rate alerts and a dashboard |
+| `test/` | The app and a prober for `scripts/redis-failover-test.sh` |
 | `values-ha.yaml` | What the Week 7 chart does differently here |
 | `local/` | Git-ignored: kubeconfig, passwords, join token, measurements |
 
@@ -66,6 +67,11 @@ If a computer that goes to sleep interrupts it, continue with `FIRST_ROUND`. If 
 shuts off a database copy that no longer fits the new primary (`ReplicasHealthy` is false),
 the series rebuilds it. By hand: delete the copy's PVC and then its Pod.
 
+Redis, Sentinel and the app use the addresses of the Services `redis-ha-0` to `redis-ha-2`,
+because Sentinel stops working while DNS doesn't answer. If you delete those Services, their
+addresses change: delete the StatefulSet and its PVCs too (everyone is logged out), then
+deploy again and restart the API Pods. The same goes for a cluster from before this change.
+
 Restore drill: check with `kubectl -n urdnot-ha get backup` that a base backup completed.
 Then `kubectl -n urdnot-ha apply -f infra/week12/backup/restore.yaml`, time it until
 `kubectl -n urdnot-ha get cluster urdnot-db-restore` is healthy, and compare the rows.
@@ -84,3 +90,12 @@ This deletes the backup bucket and its backups too.
 `scripts/ha-local.sh up` starts the same cluster in containers, on
 `http://127.0.0.1:8088`. Use it to try the setup, not to measure it. On a laptop with
 Docker limited to 4 GB, the servers ran out of CPU under load and restarted themselves.
+
+Losing the Redis primary and DNS together needs neither Postgres nor the site, only `up`:
+
+```sh
+docker build -t urdnot-api:test .
+scripts/redis-failover-test.sh
+```
+
+GitHub Actions runs this five times whenever this part changes. Use a new cluster for each run.
